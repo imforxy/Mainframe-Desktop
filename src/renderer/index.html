@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'">
+  <title>Mainframe</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Mainframe</h1>
+      <button id="theme" type="button">Theme</button>
+    </header>
+
+    <form id="finder" autocomplete="off">
+      <input id="url" type="text" placeholder="Paste a video or audio link" spellcheck="false">
+      <button id="paste" type="button">Paste</button>
+      <button id="clear" type="button" hidden>Clear</button>
+      <button id="find" type="submit">Find</button>
+    </form>
+
+    <ul class="platforms">
+      <li data-platform="YouTube">YouTube</li>
+      <li data-platform="TikTok">TikTok</li>
+      <li data-platform="Instagram">Instagram</li>
+      <li data-platform="Facebook">Facebook</li>
+    </ul>
+
+    <p id="message" role="status"></p>
+
+    <section id="result" hidden>
+      <div class="thumb">
+        <img id="thumb" alt="">
+        <div id="thumb-fallback" hidden>&#9654;</div>
+        <span id="duration"></span>
+      </div>
+      <div class="info">
+        <p class="source" id="source"></p>
+        <h2 id="title"></h2>
+        <p id="author"></p>
+        <p><span id="size"></span> &middot; <span id="spec"></span></p>
+        <div class="controls">
+          <label><input type="radio" name="kind" value="video" checked> Video (MP4)</label>
+          <label><input type="radio" name="kind" value="audio"> Audio (MP3)</label>
+          <select id="quality"></select>
+        </div>
+        <div class="actions">
+          <button id="download" type="button">Download</button>
+          <button id="cancel" type="button" hidden>Cancel</button>
+        </div>
+        <div class="after" id="after" hidden>
+          <button id="open-file" type="button">Open file</button>
+          <button id="open-folder" type="button">Open folder</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="recent">
+      <h3>Recent</h3>
+      <ul id="recent"></ul>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

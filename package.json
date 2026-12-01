@@ -1,0 +1,45 @@
+{
+  "name": "mainframe",
+  "version": "1.0.0",
+  "description": "Local video and audio downloader powered by yt-dlp and ffmpeg",
+  "main": "src/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "fetch-binaries": "node scripts/fetch-binaries.mjs",
+    "dist": "node scripts/fetch-binaries.mjs && electron-builder --win"
+  },
+  "build": {
+    "appId": "com.mainframe.app",
+    "productName": "Mainframe",
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/bin",
+        "to": "bin",
+        "filter": [
+          "yt-dlp.exe",
+          "ffmpeg.exe"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8",
+    "ffmpeg-static": "^5.2.0"
+  }
+}
