@@ -1,1 +1,160 @@
-# Mainframe-Desktop
+<p align="center">
+  <img src="docs/icon.png" alt="Mainframe icon" width="88" height="88" />
+</p>
+
+<h1 align="center">Mainframe</h1>
+
+<p align="center">
+  A fast, local Windows desktop video and audio downloader powered by <strong>Electron</strong>, <strong>yt-dlp</strong>, and <strong>FFmpeg</strong>.
+  <br />
+  No accounts. No tracking. No cloud servers. Built with zero frontend frameworks.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Platform-Windows%20x64-2934e4?style=flat-square" alt="Windows x64" />
+  <img src="https://img.shields.io/badge/Electron-33-47848f?style=flat-square&logo=electron&logoColor=white" alt="Electron 33" />
+  <img src="https://img.shields.io/badge/Powered%20by-yt--dlp%20%2B%20FFmpeg-181b22?style=flat-square" alt="yt-dlp + FFmpeg" />
+  <img src="https://img.shields.io/badge/UI-Vanilla%20HTML%20%2F%20CSS%20%2F%20JS-4b5cff?style=flat-square" alt="Vanilla HTML CSS JS" />
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/preview-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/preview-light.png" />
+    <img src="docs/preview-dark.png" alt="Mainframe Desktop App Preview" width="920" />
+  </picture>
+</p>
+
+---
+
+## Features
+
+- **Multi-platform downloads** — Paste links from **YouTube**, **TikTok**, **Instagram**, **Facebook**, or any direct HTTP/HTTPS media URL supported by `yt-dlp`, with automatic platform detection as you type.
+- **MP4 video & MP3 audio** — Pick video resolution (`4K`, `2K`, `1080p`, `720p`) or MP3 audio bitrate (`320`, `192`, `128` kbps) with live estimated output file sizes before downloading.
+- **100% local & private** — Runs directly on your machine using bundled `yt-dlp.exe` and `ffmpeg.exe`. No accounts, cookies, analytics, or external backend servers.
+- **Native Windows desktop experience** — Custom download folder picker (defaults to `Downloads`), native Windows taskbar progress bar, one-click **Open file** and **Show in folder** actions, single-instance window focus, and session download history.
+- **Real-time multi-stage progress** — Tracks video download, audio download, FFmpeg muxing/MP3 conversion, and file saving with live download speed (`KB/s` / `MB/s`) and instant cancellation.
+- **Light & dark themes** — Follows your Windows color scheme automatically with an instant header toggle saved locally.
+- **Zero-framework custom UI** — Pure HTML, CSS, and JavaScript featuring a subtle ASCII wave background, animated `Sources → Mainframe → Your device` SVG pipeline, pixel Clawd mascots, and a WebGL2 liquid-metal `FORXY` footer.
+
+---
+
+## Supported Output Formats
+
+| Format | Container / Codec | Tiers | Notes |
+| --- | --- | --- | --- |
+| **Video** | `.mp4` (H.264 / AAC merged via FFmpeg) | `4K (2160p)`, `2K (1440p)`, `1080p`, `720p` | Automatically filtered to resolutions available on the source; defaults to `1080p` |
+| **Audio** | `.mp3` (extracted & transcoded via FFmpeg) | `320k`, `192k`, `128k` kbps | Defaults to `320 kbps` |
+
+Files are saved as `<sanitized-title>_<quality>.<mp4|mp3>` with automatic collision deduplication (`(1)`, `(2)`, …).
+
+---
+
+## Getting Started (Development)
+
+### Prerequisites
+
+- **Windows 10 / 11 (x64)**
+- **Node.js 20+** and **npm**
+
+### Run Locally
+
+```bash
+# 1. Clone the repository
+git clone https://github.com/imforxy/Mainframe-Desktop.git
+cd Mainframe-Desktop
+
+# 2. Install dependencies
+npm install
+
+# 3. Fetch yt-dlp.exe and ffmpeg.exe into resources/bin/
+npm run fetch-binaries
+
+# 4. Launch the Electron app
+npm start
+```
+
+> `resources/bin/` is gitignored and populated automatically by `npm run fetch-binaries`, which downloads the latest `yt-dlp.exe` from GitHub Releases and copies `ffmpeg.exe` from `ffmpeg-static`.
+
+---
+
+## Building Windows Executables
+
+Package Mainframe into self-contained Windows `.exe` builds (with Electron, `yt-dlp.exe`, and `ffmpeg.exe` bundled inside — no runtime setup required on target machines):
+
+```bash
+# Fetch latest binaries + build Windows packages into dist/
+npm run dist
+```
+
+If `resources/bin/{yt-dlp.exe,ffmpeg.exe}` are already present and you only want to rebuild the `.exe` files:
+
+```bash
+npm run dist:exe
+```
+
+Outputs are generated in `dist/`:
+- **Portable `.exe`** — Single self-contained executable; double-click and run with no installation.
+- **NSIS Installer `.exe`** — Standard Windows setup wizard with custom install directory, Desktop & Start Menu shortcuts, and uninstaller.
+
+> **Note on Windows SmartScreen:** Unsigned local builds may trigger a *"Windows protected your PC"* prompt on first launch on another machine. Select **More info → Run anyway** to start the app.
+
+---
+
+## Architecture & Security
+
+```text
+[Renderer: index.html + styles.css + app.js]
+        │  window.mainframe.*
+        ▼
+[Preload: preload.js (contextBridge)]
+        │  ipcRenderer.invoke / ipcRenderer.on
+        ▼
+[Main: main.js]
+   ├── url.js    (URL validation + DNS/IP SSRF guard)
+   ├── ytdlp.js  (CLI args, metadata summarizer, progress parser, filename sanitizer)
+   └── spawn(yt-dlp.exe, [... --ffmpeg-location ffmpeg.exe])
+         ├── Resolve  → --dump-single-json metadata & size estimates
+         └── Download → temp job folder → move to save directory → cleanup
+```
+
+### Project Layout
+
+```text
+Mainframe-Desktop/
+├── src/
+│   ├── main.js              # Electron main process, IPC handlers, job & window lifecycle
+│   ├── preload.js           # Safe contextBridge API (window.mainframe)
+│   ├── url.js               # Strict HTTP/HTTPS validator + private/local IP SSRF guard
+│   ├── ytdlp.js             # yt-dlp argument builders, size estimator, progress & error parsers
+│   └── renderer/
+│       ├── index.html       # Single-page UI markup + strict CSP
+│       ├── styles.css       # Light/dark theme tokens, layout, controls, animations
+│       ├── theme-init.js    # Synchronous pre-paint theme initializer
+│       └── app.js           # UI state machine, IPC bindings, canvas & WebGL2 effects
+├── scripts/
+│   └── fetch-binaries.mjs   # Downloads yt-dlp.exe and stages ffmpeg.exe
+├── docs/                    # README icon and preview screenshots
+└── package.json             # Scripts and electron-builder Windows config
+```
+
+### Built-in Safety Guards
+
+- **Isolated renderer** — `contextIsolation: true`, `nodeIntegration: false`, DevTools disabled in packaged builds, and a strict Content Security Policy.
+- **URL & SSRF protection** — Allows only `http:` / `https:` on default ports (`80` / `443`), rejects embedded credentials, and resolves DNS to block loopback, private RFC1918, CGNAT, link-local, and multicast IPv4/IPv6 targets.
+- **Resource & process limits** — Maximum 3 concurrent downloads, 2 GB max file size, 60 s metadata timeout, 15-minute job timeout, and full Windows process-tree termination (`taskkill /T /F`) plus temp-folder cleanup on cancel or app quit.
+
+---
+
+## Tech Stack
+
+- **[Electron](https://www.electronjs.org/)** — Cross-platform desktop shell & IPC
+- **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** — Media metadata extraction and stream downloading
+- **[FFmpeg](https://ffmpeg.org/)** (`ffmpeg-static`) — MP4 stream merging and MP3 transcoding
+- **[electron-builder](https://www.electron.build/)** — Portable and NSIS Windows packaging
+
+---
+
+<p align="center">
+  Made with love by <a href="https://github.com/imforxy"><strong>@imforxy</strong></a>.
+</p>
