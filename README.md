@@ -94,8 +94,8 @@ npm run dist:exe
 ```
 
 Outputs are generated in `dist/`:
-- **Portable `.exe`** — Single self-contained executable; double-click and run with no installation.
-- **NSIS Installer `.exe`** — Standard Windows setup wizard with custom install directory, Desktop & Start Menu shortcuts, and uninstaller.
+- **`portable_mainframe.exe`** — Single self-contained executable; double-click and run with no installation.
+- **`installer_mainframe.exe`** — Standard Windows NSIS setup wizard with custom install directory, Desktop & Start Menu shortcuts, and uninstaller.
 
 > **Note on Windows SmartScreen:** Unsigned local builds may trigger a *"Windows protected your PC"* prompt on first launch on another machine. Select **More info → Run anyway** to start the app.
 
@@ -122,6 +122,9 @@ Outputs are generated in `dist/`:
 
 ```text
 Mainframe-Desktop/
+├── build/
+│   ├── icon.svg             # Master vector app icon
+│   └── icon.ico             # Multi-size Windows app & installer icon (16–256 px)
 ├── src/
 │   ├── main.js              # Electron main process, IPC handlers, job & window lifecycle
 │   ├── preload.js           # Safe contextBridge API (window.mainframe)
@@ -131,8 +134,11 @@ Mainframe-Desktop/
 │       ├── index.html       # Single-page UI markup + strict CSP
 │       ├── styles.css       # Light/dark theme tokens, layout, controls, animations
 │       ├── theme-init.js    # Synchronous pre-paint theme initializer
-│       └── app.js           # UI state machine, IPC bindings, canvas & WebGL2 effects
+│       ├── app.js           # UI state machine, IPC bindings, canvas & WebGL2 effects
+│       ├── assets/          # App PNG icon and animated Clawd SVG mascots
+│       └── fonts/           # Bundled local Rubik display font
 ├── scripts/
+│   ├── after-pack.cjs       # Embeds Windows icon & PE metadata into Mainframe.exe
 │   └── fetch-binaries.mjs   # Downloads yt-dlp.exe and stages ffmpeg.exe
 ├── docs/                    # README icon and preview screenshots
 └── package.json             # Scripts and electron-builder Windows config

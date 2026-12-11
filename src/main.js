@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, clipboard } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, shell, clipboard, nativeTheme } = require('electron');
 const { spawn, spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -15,9 +15,36 @@ const FFMPEG = path.join(binDir, 'ffmpeg.exe');
 const MAX_JOBS = 3;
 const JOB_TIMEOUT_MS = 15 * 60 * 1000;
 const RESOLVE_TIMEOUT_MS = 60 * 1000;
+const ALLOWED_EXTERNAL_URLS = new Set(['https://github.com/imforxy']);
 
 const jobs = new Map(); // id -> { child, dir, sender, kind, title, quality, stderr, cancelled, timedOut, timer }
-const saved = new Map(); // id -> absolute path of the file saved to Downloads
+const saved = new Map(); // id -> absolute path of the saved file
+let mainWindow = null;
+
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.mainframe.app');
+}
+
+function settingsPath() {
+  return path.join(app.getPath('userData'), 'settings.json');
+}
+
+function getDownloadDir() {
+  try {
+    const data = JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
+    if (data && typeof data.downloadDir === 'string' && fs.existsSync(data.downloadDir)) {
+      return data.downloadDir;
+    }
+  } catch {}
+  return app.getPath('downloads');
+}
+
+function setDownloadDir(dir) {
+  try {
+    fs.mkdirSync(app.getPath('userData'), { recursive: true });
+    fs.writeFileSync(settingsPath(), JSON.stringify({ downloadDir: dir }, null, 2), 'utf8');
+  } catch {}
+}
 
 function killTree(child) {
   if (!child.pid) return;
@@ -79,6 +106,15 @@ function cancelJob(id) {
   killTree(job.child);
 }
 
+async function moveFile(src, dest) {
+  try {
+    await fs.promises.rename(src, dest);
+  } catch (err) {
+    if (err.code !== 'EXDEV') throw err;
+    await fs.promises.copyFile(src, dest);
+  }
+}
+
 async function finishJob(id, code) {
   const job = jobs.get(id);
   jobs.delete(id);
@@ -91,14 +127,19 @@ async function finishJob(id, code) {
     if (code !== 0 || !file) {
       return send(job.sender, 'job:failed', { id, message: ytdlp.errorFromStderr(job.stderr) || 'Download failed.' });
     }
+    send(job.sender, 'job:progress', { id, percent: 99, speed: null, phase: 'saving' });
+    BrowserWindow.fromWebContents(job.sender)?.setProgressBar(0.99);
     const name = `${ytdlp.sanitizeFilename(job.title)}_${job.quality}${ext}`;
-    const dest = uniquePath(app.getPath('downloads'), name);
-    fs.copyFileSync(path.join(job.dir, file), dest);
+    const targetDir = getDownloadDir();
+    fs.mkdirSync(targetDir, { recursive: true });
+    const dest = uniquePath(targetDir, name);
+    await moveFile(path.join(job.dir, file), dest);
     saved.set(id, dest);
     send(job.sender, 'job:done', { id, name: path.basename(dest) });
   } catch {
     send(job.sender, 'job:failed', { id, message: 'Could not save the file.' });
   } finally {
+    BrowserWindow.fromWebContents(job.sender)?.setProgressBar(-1);
     // Windows can hold files open briefly after a kill; a leftover temp folder is harmless.
     try {
       fs.rmSync(job.dir, { recursive: true, force: true });
@@ -126,12 +167,13 @@ function startJob(sender, { url, kind, quality, title }) {
   }, JOB_TIMEOUT_MS);
   jobs.set(id, job);
 
+  const trackProgress = ytdlp.createProgressTracker(kind);
   let pending = '';
   child.stdout.on('data', (chunk) => {
     const lines = (pending + chunk).split(/\r?\n/);
     pending = lines.pop();
     for (const line of lines) {
-      const progress = ytdlp.parseProgress(line);
+      const progress = trackProgress(line);
       if (!progress) continue;
       send(sender, 'job:progress', { id, ...progress });
       BrowserWindow.fromWebContents(sender)?.setProgressBar(progress.percent / 100);
@@ -144,7 +186,6 @@ function startJob(sender, { url, kind, quality, title }) {
     job.stderr += spawnError(e);
   });
   child.on('close', (code) => {
-    BrowserWindow.fromWebContents(sender)?.setProgressBar(-1);
     finishJob(id, code);
   });
   return id;
@@ -152,11 +193,13 @@ function startJob(sender, { url, kind, quality, title }) {
 
 function createWindow() {
   const win = new BrowserWindow({
-    width: 960,
-    height: 720,
+    width: 1040,
+    height: 740,
     minWidth: 720,
     minHeight: 560,
     title: 'Mainframe',
+    icon: path.join(__dirname, 'renderer', 'assets', 'icon.png'),
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0c0d11' : '#f2f3f7',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -165,10 +208,39 @@ function createWindow() {
       devTools: !app.isPackaged,
     },
   });
+  mainWindow = win;
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = null;
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (ALLOWED_EXTERNAL_URLS.has(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => {
+    if (ALLOWED_EXTERNAL_URLS.has(url)) {
+      e.preventDefault();
+      shell.openExternal(url);
+    }
+  });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 }
 
 ipcMain.handle('clipboard:read', () => clipboard.readText());
+
+ipcMain.handle('settings:get-dir', () => getDownloadDir());
+
+ipcMain.handle('settings:choose-dir', async (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const result = await dialog.showOpenDialog(win, {
+    title: 'Choose download folder',
+    defaultPath: getDownloadDir(),
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  if (result.canceled || !result.filePaths.length) return getDownloadDir();
+  const chosen = result.filePaths[0];
+  setDownloadDir(chosen);
+  return chosen;
+});
 
 ipcMain.handle('resolve', async (_e, raw) => {
   const url = validateUrl(raw);
@@ -200,7 +272,18 @@ ipcMain.handle('job:open-folder', (_e, id) => {
   if (file) shell.showItemInFolder(file);
 });
 
-app.whenReady().then(createWindow);
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  });
+
+  app.whenReady().then(createWindow);
+}
 
 app.on('window-all-closed', () => app.quit());
 

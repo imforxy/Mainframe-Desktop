@@ -1,66 +1,314 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <script src="theme-init.js"></script>
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'">
   <title>Mainframe</title>
+  <link rel="icon" type="image/png" href="assets/icon.png">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <canvas id="ascii-bg" aria-hidden="true"></canvas>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+              <path fill="currentColor" d="M2.5 21.5V12a9.5 9.5 0 0 1 19 0v9.5h-6V12a3.5 3.5 0 0 0-7 0v9.5z"/>
+            </svg>
+          </span>
+          <span class="brand-name">Mainframe</span>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <button id="save-dir" type="button" class="dir-btn" title="Save folder: Downloads (click to change)">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.4 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+          </svg>
+          <span id="save-dir-name">Downloads</span>
+        </button>
+        <a id="github-link" href="https://github.com/imforxy" target="_blank" rel="noopener noreferrer" class="icon-btn" aria-label="GitHub profile (@imforxy)" title="GitHub (@imforxy)">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+        </a>
+        <button id="theme" type="button" class="icon-btn" aria-label="Toggle color theme" title="Toggle theme">
+          <svg class="icon-sun" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          </svg>
+          <svg class="icon-moon" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M13.2 9.9A5.5 5.5 0 0 1 6.1 2.8a5.5 5.5 0 1 0 7.1 7.1Z" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
   <main>
-    <header>
-      <h1>Mainframe</h1>
-      <button id="theme" type="button">Theme</button>
-    </header>
-
-    <form id="finder" autocomplete="off">
-      <input id="url" type="text" placeholder="Paste a video or audio link" spellcheck="false">
-      <button id="paste" type="button">Paste</button>
-      <button id="clear" type="button" hidden>Clear</button>
-      <button id="find" type="submit">Find</button>
-    </form>
-
-    <ul class="platforms">
-      <li data-platform="YouTube">YouTube</li>
-      <li data-platform="TikTok">TikTok</li>
-      <li data-platform="Instagram">Instagram</li>
-      <li data-platform="Facebook">Facebook</li>
-    </ul>
-
-    <p id="message" role="status"></p>
-
-    <section id="result" hidden>
-      <div class="thumb">
-        <img id="thumb" alt="">
-        <div id="thumb-fallback" hidden>&#9654;</div>
-        <span id="duration"></span>
+    <div class="hero-row">
+      <h1 class="hero-title">Mainframe Downloader,<br>made by love. Seeyuh.</h1>
+      <div class="hero-mascots" aria-hidden="true">
+        <img src="assets/clawd-dj.svg" class="hero-mascot mascot-dj" width="125" height="90" alt="">
+        <img src="assets/clawd-detective.svg" class="hero-mascot mascot-detective" width="110" height="90" alt="">
+        <img src="assets/clawd-coffee.svg" class="hero-mascot mascot-coffee" width="100" height="90" alt="">
       </div>
-      <div class="info">
-        <p class="source" id="source"></p>
-        <h2 id="title"></h2>
-        <p id="author"></p>
-        <p><span id="size"></span> &middot; <span id="spec"></span></p>
-        <div class="controls">
-          <label><input type="radio" name="kind" value="video" checked> Video (MP4)</label>
-          <label><input type="radio" name="kind" value="audio"> Audio (MP3)</label>
-          <select id="quality"></select>
+    </div>
+
+    <section class="app-window" id="app-window">
+      <div class="window-bar">
+        <div class="traffic-lights" aria-hidden="true">
+          <span class="tl red"></span>
+          <span class="tl yellow"></span>
+          <span class="tl green"></span>
         </div>
-        <div class="actions">
-          <button id="download" type="button">Download</button>
-          <button id="cancel" type="button" hidden>Cancel</button>
+        <div class="window-status" id="window-status" data-state="idle">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="window-status-text">mainframe</span>
         </div>
-        <div class="after" id="after" hidden>
-          <button id="open-file" type="button">Open file</button>
-          <button id="open-folder" type="button">Open folder</button>
+        <div class="window-formats">MP4 &middot; MP3</div>
+      </div>
+
+      <div class="window-body" id="window-body">
+        <form id="finder" class="search-bar" autocomplete="off">
+          <svg class="lead-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M6.75 9.25 9.25 6.75M5.5 10.5l-1.1 1.1a2.25 2.25 0 0 1-3.18-3.18l1.65-1.65a2.25 2.25 0 0 1 3.18 0M10.5 5.5l1.1-1.1a2.25 2.25 0 0 1 3.18 3.18l-1.65 1.65a2.25 2.25 0 0 1-3.18 0" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <input id="url" type="text" placeholder="Paste a YouTube, TikTok, Instagram, or Facebook link..." spellcheck="false" aria-label="Media link">
+          <button id="paste" type="button" class="inline-btn">Paste</button>
+          <button id="clear" type="button" class="inline-btn" hidden>Clear</button>
+          <button id="find" type="submit" class="find-btn">
+            <svg class="find-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.6"/>
+              <path d="m10.5 10.5 3 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+            <span class="spinner" aria-hidden="true"></span>
+            <span class="btn-label">Find</span>
+          </button>
+        </form>
+
+        <ul class="platforms" id="platforms" aria-label="Supported platforms">
+          <li data-platform="YouTube">
+            <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#FF0000" d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2 31.4 31.4 0 0 0 0 12a31.4 31.4 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1A31.4 31.4 0 0 0 24 12a31.4 31.4 0 0 0-.5-5.8Z"/>
+              <path fill="#FFFFFF" d="M9.6 15.6V8.4l6.3 3.6-6.3 3.6Z"/>
+            </svg>
+            YouTube
+          </li>
+          <li data-platform="TikTok">
+            <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#25F4EE" d="M16.6 5.8A4.8 4.8 0 0 1 15.3 2h-3.1v13.2a2.6 2.6 0 1 1-2.6-2.6c.3 0 .6 0 .8.1V9.5a5.8 5.8 0 0 0-.8-.1A5.8 5.8 0 1 0 15.4 15V8.3a7.9 7.9 0 0 0 4.6 1.5V6.7a4.8 4.8 0 0 1-3.4-.9Z" transform="translate(-0.7 -0.5)"/>
+              <path fill="#FE2C55" d="M16.6 5.8A4.8 4.8 0 0 1 15.3 2h-3.1v13.2a2.6 2.6 0 1 1-2.6-2.6c.3 0 .6 0 .8.1V9.5a5.8 5.8 0 0 0-.8-.1A5.8 5.8 0 1 0 15.4 15V8.3a7.9 7.9 0 0 0 4.6 1.5V6.7a4.8 4.8 0 0 1-3.4-.9Z" transform="translate(0.7 0.5)"/>
+              <path fill="currentColor" d="M16.6 5.8A4.8 4.8 0 0 1 15.3 2h-3.1v13.2a2.6 2.6 0 1 1-2.6-2.6c.3 0 .6 0 .8.1V9.5a5.8 5.8 0 0 0-.8-.1A5.8 5.8 0 1 0 15.4 15V8.3a7.9 7.9 0 0 0 4.6 1.5V6.7a4.8 4.8 0 0 1-3.4-.9Z"/>
+            </svg>
+            TikTok
+          </li>
+          <li data-platform="Instagram">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="2.5" y="2.5" width="19" height="19" rx="5.5" stroke="currentColor" stroke-width="2"/>
+              <circle cx="12" cy="12" r="4.2" stroke="currentColor" stroke-width="2"/>
+              <circle cx="17.5" cy="6.5" r="1.2" fill="currentColor"/>
+            </svg>
+            Instagram
+          </li>
+          <li data-platform="Facebook">
+            <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="11" fill="#1877F2"/>
+              <path fill="#FFFFFF" d="M13.5 22.9v-8.1h2.7l.4-3.2h-3.1V9.6c0-.9.3-1.6 1.6-1.6h1.7V5.1c-.3 0-1.3-.1-2.5-.1-2.4 0-4.1 1.5-4.1 4.2v2.4H7.5v3.2h2.7v8.1h3.3Z"/>
+            </svg>
+            Facebook
+          </li>
+        </ul>
+
+        <p id="message" role="status"></p>
+
+        <div id="result" class="result-card" hidden>
+          <div class="result-head">
+            <div class="thumb">
+              <img id="thumb" alt="">
+              <div id="thumb-fallback" hidden>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M8 5.14v14l11-7-11-7Z"/>
+                </svg>
+              </div>
+              <span id="duration"></span>
+            </div>
+            <div class="result-meta">
+              <p class="source" id="source"></p>
+              <h2 id="title"></h2>
+              <p class="author" id="author"></p>
+            </div>
+            <div class="result-size">
+              <strong id="size"></strong>
+              <span id="spec"></span>
+            </div>
+          </div>
+
+          <div class="result-controls">
+            <div class="control-row">
+              <div class="control-group">
+                <span class="control-label">Format</span>
+                <div class="format-toggle" role="radiogroup" aria-label="Format">
+                  <label>
+                    <input type="radio" name="kind" value="video" checked>
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <rect x="2" y="3.5" width="12" height="9" rx="1.8" stroke="currentColor" stroke-width="1.4"/>
+                      <path d="M6.8 6.3 10 8l-3.2 1.7V6.3Z" fill="currentColor"/>
+                    </svg>
+                    Video (MP4)
+                  </label>
+                  <label>
+                    <input type="radio" name="kind" value="audio">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M3 6.5v3M5.5 4.5v7M8 3v10M10.5 5v6M13 6.5v3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                    </svg>
+                    Audio (MP3)
+                  </label>
+                </div>
+              </div>
+
+              <div class="control-group">
+                <span class="control-label" id="quality-label">Quality</span>
+                <div id="quality" class="tier-group" role="radiogroup" aria-label="Quality"></div>
+              </div>
+            </div>
+
+            <div class="download-row">
+              <button id="download" type="button" class="save-btn">
+                <span class="progress-fill" aria-hidden="true"></span>
+                <span class="save-content">
+                  <svg class="save-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M8 2.5v7.5m0 0L5 7m3 3 3-3M3 13h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                  <span class="btn-label">Save 1080p MP4</span>
+                  <span class="save-arrow" aria-hidden="true">&rarr;</span>
+                </span>
+              </button>
+              <button id="cancel" type="button" class="cancel-btn" hidden>Cancel</button>
+            </div>
+
+            <div class="after" id="after" hidden>
+              <button id="open-file" type="button" class="subtle-btn">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M5.5 3.5 12 8l-6.5 4.5v-9Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+                </svg>
+                Open file
+              </button>
+              <button id="open-folder" type="button" class="subtle-btn">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.4 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+                </svg>
+                Show in folder
+              </button>
+            </div>
+          </div>
         </div>
       </div>
+
+      <footer class="recent-bar" id="recent-section" hidden>
+        <span class="recent-label">Recent</span>
+        <ul id="recent"></ul>
+      </footer>
     </section>
 
-    <section class="recent">
-      <h3>Recent</h3>
-      <ul id="recent"></ul>
+    <section class="pipeline" id="pipeline" aria-label="Supported sources flow">
+      <div class="pipeline-stage" id="pipeline-stage">
+        <svg class="pipeline-wires" id="pipeline-wires" aria-hidden="true">
+          <defs>
+            <filter id="beam-blur" filterUnits="userSpaceOnUse" x="-100" y="-100" width="1200" height="800">
+              <feGaussianBlur stdDeviation="3.2"/>
+            </filter>
+          </defs>
+          <g id="wire-tracks"></g>
+          <g id="wire-beams"></g>
+          <g id="wire-ports"></g>
+        </svg>
+
+        <div class="pipeline-sources">
+          <button type="button" class="source-node" data-node="YouTube">
+            <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#FF0000" d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2 31.4 31.4 0 0 0 0 12a31.4 31.4 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1A31.4 31.4 0 0 0 24 12a31.4 31.4 0 0 0-.5-5.8Z"/>
+              <path fill="#FFFFFF" d="M9.6 15.6V8.4l6.3 3.6-6.3 3.6Z"/>
+            </svg>
+            <span>YouTube</span>
+          </button>
+
+          <button type="button" class="source-node" data-node="Facebook">
+            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="11" fill="#1877F2"/>
+              <path fill="#FFFFFF" d="M13.5 22.9v-8.1h2.7l.4-3.2h-3.1V9.6c0-.9.3-1.6 1.6-1.6h1.7V5.1c-.3 0-1.3-.1-2.5-.1-2.4 0-4.1 1.5-4.1 4.2v2.4H7.5v3.2h2.7v8.1h3.3Z"/>
+            </svg>
+            <span>Facebook</span>
+          </button>
+
+          <button type="button" class="source-node" data-node="TikTok">
+            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#25F4EE" d="M16.6 5.8A4.8 4.8 0 0 1 15.3 2h-3.1v13.2a2.6 2.6 0 1 1-2.6-2.6c.3 0 .6 0 .8.1V9.5a5.8 5.8 0 0 0-.8-.1A5.8 5.8 0 1 0 15.4 15V8.3a7.9 7.9 0 0 0 4.6 1.5V6.7a4.8 4.8 0 0 1-3.4-.9Z" transform="translate(-0.7 -0.5)"/>
+              <path fill="#FE2C55" d="M16.6 5.8A4.8 4.8 0 0 1 15.3 2h-3.1v13.2a2.6 2.6 0 1 1-2.6-2.6c.3 0 .6 0 .8.1V9.5a5.8 5.8 0 0 0-.8-.1A5.8 5.8 0 1 0 15.4 15V8.3a7.9 7.9 0 0 0 4.6 1.5V6.7a4.8 4.8 0 0 1-3.4-.9Z" transform="translate(0.7 0.5)"/>
+              <path fill="currentColor" d="M16.6 5.8A4.8 4.8 0 0 1 15.3 2h-3.1v13.2a2.6 2.6 0 1 1-2.6-2.6c.3 0 .6 0 .8.1V9.5a5.8 5.8 0 0 0-.8-.1A5.8 5.8 0 1 0 15.4 15V8.3a7.9 7.9 0 0 0 4.6 1.5V6.7a4.8 4.8 0 0 1-3.4-.9Z"/>
+            </svg>
+            <span>TikTok</span>
+          </button>
+
+          <button type="button" class="source-node" data-node="Instagram">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="2.5" y="2.5" width="19" height="19" rx="5.5" stroke="currentColor" stroke-width="2"/>
+              <circle cx="12" cy="12" r="4.2" stroke="currentColor" stroke-width="2"/>
+              <circle cx="17.5" cy="6.5" r="1.2" fill="currentColor"/>
+            </svg>
+            <span>Instagram</span>
+          </button>
+        </div>
+
+        <div class="pipeline-hub-wrap">
+          <span class="hub-glow" id="hub-glow" aria-hidden="true"></span>
+          <span class="hub-ring ring-1" aria-hidden="true"></span>
+          <span class="hub-ring ring-2" aria-hidden="true"></span>
+          <span class="hub-ring ring-wave" id="hub-wave" aria-hidden="true"></span>
+          <div class="pipeline-hub" id="pipeline-hub">
+            <span class="hub-badge" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
+                <path fill="currentColor" d="M2.5 21.5V12a9.5 9.5 0 0 1 19 0v9.5h-6V12a3.5 3.5 0 0 0-7 0v9.5z"/>
+              </svg>
+            </span>
+            <span class="hub-label">Mainframe</span>
+          </div>
+        </div>
+
+        <button type="button" class="pipeline-device" id="pipeline-device" title="Click to change save folder">
+          <span class="device-badge" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+              <rect x="2.5" y="3" width="11" height="7.5" rx="1.3" stroke="currentColor" stroke-width="1.35"/>
+              <path d="M1.5 12.5h13" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+              <path d="M8 5v3.2m0 0L6.6 6.8M8 8.2l1.4-1.4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </span>
+          <span class="device-label">Your device</span>
+        </button>
+      </div>
     </section>
   </main>
+
+  <footer class="forxy-footer" id="forxy-footer" aria-label="FORXY">
+    <div class="forxy-glow" aria-hidden="true"></div>
+    <svg class="forxy-arcs" viewBox="0 0 1200 420" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+      <circle cx="600" cy="680" r="360"/>
+      <circle cx="600" cy="680" r="470"/>
+      <circle cx="600" cy="680" r="580"/>
+      <circle cx="600" cy="680" r="690"/>
+      <circle cx="600" cy="680" r="800"/>
+    </svg>
+    <div class="forxy-inner">
+      <div class="forxy-wordmark" id="forxy-wordmark">
+        <span class="forxy-text" id="forxy-text">FORXY</span>
+        <canvas class="forxy-canvas" id="forxy-canvas" aria-hidden="true"></canvas>
+      </div>
+    </div>
+  </footer>
   <script src="app.js"></script>
 </body>
 </html>

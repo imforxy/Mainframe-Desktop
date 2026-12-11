@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <clipPath id="tile-clip">
+      <rect x="24" y="24" width="976" height="976" rx="228"/>
+    </clipPath>
+
+    <linearGradient id="bg-grad" x1="12%" y1="6%" x2="88%" y2="96%">
+      <stop offset="0%" stop-color="#5B6EFF"/>
+      <stop offset="46%" stop-color="#3340F0"/>
+      <stop offset="100%" stop-color="#1921AE"/>
+    </linearGradient>
+
+    <radialGradient id="top-sheen" cx="42%" cy="12%" r="64%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="52%" stop-color="#90A0FF" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="bottom-glow" cx="50%" cy="100%" r="58%">
+      <stop offset="0%" stop-color="#7A8CFF" stop-opacity="0.34"/>
+      <stop offset="65%" stop-color="#2934E4" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="rim-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.48"/>
+      <stop offset="38%" stop-color="#FFFFFF" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#0A0F58" stop-opacity="0.40"/>
+    </linearGradient>
+
+    <linearGradient id="arch-grad" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E6EEFF"/>
+    </linearGradient>
+
+    <filter id="arch-shadow" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#090E54" flood-opacity="0.48"/>
+    </filter>
+  </defs>
+
+  <g clip-path="url(#tile-clip)">
+    <!-- Full-fit rounded squircle tile -->
+    <rect x="24" y="24" width="976" height="976" rx="228" fill="url(#bg-grad)"/>
+    <rect x="24" y="24" width="976" height="976" rx="228" fill="url(#top-sheen)"/>
+    <rect x="24" y="24" width="976" height="976" rx="228" fill="url(#bottom-glow)"/>
+    <rect x="31" y="31" width="962" height="962" rx="221" fill="none" stroke="url(#rim-grad)" stroke-width="14"/>
+
+    <!-- Big centered Mainframe arch logo (shadow filter applied in 1024px space) -->
+    <g filter="url(#arch-shadow)">
+      <g transform="translate(512 522) scale(31.5) translate(-12 -12)">
+        <path fill="url(#arch-grad)" d="M2.5 21.5V12a9.5 9.5 0 0 1 19 0v9.5h-6V12a3.5 3.5 0 0 0-7 0v9.5z"/>
+      </g>
+    </g>
+  </g>
+</svg>

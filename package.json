@@ -2,16 +2,32 @@
   "name": "mainframe",
   "version": "1.0.0",
   "description": "Local video and audio downloader powered by yt-dlp and ffmpeg",
+  "author": "FORXY",
+  "homepage": "https://github.com/imforxy/Mainframe-Desktop#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/imforxy/Mainframe-Desktop.git"
+  },
+  "bugs": {
+    "url": "https://github.com/imforxy/Mainframe-Desktop/issues"
+  },
   "main": "src/main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
     "fetch-binaries": "node scripts/fetch-binaries.mjs",
+    "dist:exe": "electron-builder --win",
     "dist": "node scripts/fetch-binaries.mjs && electron-builder --win"
   },
   "build": {
     "appId": "com.mainframe.app",
     "productName": "Mainframe",
+    "compression": "normal",
+    "afterPack": "scripts/after-pack.cjs",
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
     "files": [
       "src/**/*",
       "package.json"
@@ -27,19 +43,42 @@
       }
     ],
     "win": {
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false,
       "target": [
-        "nsis",
-        "portable"
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
       ]
     },
+    "portable": {
+      "artifactName": "portable_mainframe.exe"
+    },
     "nsis": {
+      "artifactName": "installer_mainframe.exe",
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Mainframe",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico"
     }
   },
   "devDependencies": {
     "electron": "^33.2.0",
     "electron-builder": "^25.1.8",
-    "ffmpeg-static": "^5.2.0"
+    "ffmpeg-static": "^5.2.0",
+    "resedit": "^1.7.2"
   }
 }
