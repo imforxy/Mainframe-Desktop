@@ -13,6 +13,38 @@ const els = {
   windowBody: $('#window-body'),
   windowStatus: $('#window-status'),
   windowStatusText: $('#window-status-text'),
+  windowFormats: $('#window-formats'),
+  modeTabs: $('#tab-downloader')?.parentElement,
+  tabDownloader: $('#tab-downloader'),
+  tabConverter: $('#tab-converter'),
+  panelDownloader: $('#panel-downloader'),
+  panelConverter: $('#panel-converter'),
+  convertBody: $('#convert-body'),
+  convertDropzone: $('#convert-dropzone'),
+  convertChoose: $('#convert-choose'),
+  convertMessage: $('#convert-message'),
+  convertCard: $('#convert-card'),
+  convertBadge: $('#convert-badge'),
+  convertExt: $('#convert-ext'),
+  convertKindLabel: $('#convert-kind-label'),
+  convertName: $('#convert-name'),
+  convertMeta: $('#convert-meta'),
+  convertSize: $('#convert-size'),
+  convertSpec: $('#convert-spec'),
+  convertChange: $('#convert-change'),
+  convertClear: $('#convert-clear'),
+  convertCategoryGroup: $('#convert-category-group'),
+  convertCatVideoLabel: $('#convert-cat-video-label'),
+  convertCatAudioLabel: $('#convert-cat-audio-label'),
+  convertQualityLabel: $('#convert-quality-label'),
+  convertQuality: $('#convert-quality'),
+  convertFormats: $('#convert-formats'),
+  convertStart: $('#convert-start'),
+  convertStartLabel: $('#convert-start .btn-label'),
+  convertCancel: $('#convert-cancel'),
+  convertAfter: $('#convert-after'),
+  convertOpenFile: $('#convert-open-file'),
+  convertOpenFolder: $('#convert-open-folder'),
   result: $('#result'),
   thumb: $('#thumb'),
   thumbFallback: $('#thumb-fallback'),
@@ -46,6 +78,17 @@ const els = {
   hubGlow: $('#hub-glow'),
   hubWave: $('#hub-wave'),
   pipelineDevice: $('#pipeline-device'),
+  convertPipeline: $('#convert-pipeline'),
+  convertPipelineStage: $('#convert-pipeline-stage'),
+  convertPipelineWires: $('#convert-pipeline-wires'),
+  convertWireTracks: $('#convert-wire-tracks'),
+  convertWireBeams: $('#convert-wire-beams'),
+  convertWirePorts: $('#convert-wire-ports'),
+  convertPipelineInput: $('#convert-pipeline-input'),
+  convertPipelineInputLabel: $('#convert-pipeline-input-label'),
+  convertPipelineHub: $('#convert-pipeline-hub'),
+  convertHubGlow: $('#convert-hub-glow'),
+  convertHubWave: $('#convert-hub-wave'),
   forxyFooter: $('#forxy-footer'),
   forxyWordmark: $('#forxy-wordmark'),
   forxyText: $('#forxy-text'),
@@ -79,9 +122,11 @@ const formatDuration = (seconds) => {
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 };
 
-const formatBytes = (bytes) => (bytes >= 1024 ** 3
-  ? `${(bytes / 1024 ** 3).toFixed(2)} GB`
-  : `${(bytes / 1024 ** 2).toFixed(1)} MB`);
+const formatBytes = (bytes) => {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+};
 
 const formatSpeed = (bps) => (bps >= 1024 ** 2
   ? `${(bps / 1024 ** 2).toFixed(1)} MB/s`
@@ -89,6 +134,23 @@ const formatSpeed = (bps) => (bps >= 1024 ** 2
 
 const errorText = (err) => err.message
   .replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+let activeMode = 'downloader';
+const modeStatus = {
+  downloader: { state: 'idle', text: 'mainframe' },
+  converter: { state: 'idle', text: 'converter' },
+};
+
+function renderWindowStatus() {
+  const s = modeStatus[activeMode];
+  els.windowStatus.dataset.state = s.state;
+  els.windowStatusText.textContent = s.text;
+}
+
+function setWindowStatus(state, text, mode = 'downloader') {
+  modeStatus[mode] = { state, text };
+  if (mode === activeMode) renderWindowStatus();
+}
 
 function validate(raw) {
   const text = raw.trim();
@@ -98,11 +160,6 @@ function validate(raw) {
     if ((url.protocol === 'http:' || url.protocol === 'https:') && url.hostname.includes('.')) return null;
   } catch {}
   return 'That does not look like a video link.';
-}
-
-function setWindowStatus(state, text) {
-  els.windowStatus.dataset.state = state;
-  els.windowStatusText.textContent = text;
 }
 
 function setMessage(text, isError = false) {
@@ -126,7 +183,7 @@ function renderRecent() {
     title.textContent = item.title;
     const meta = document.createElement('span');
     meta.className = 'meta';
-    meta.textContent = formatDuration(item.duration);
+    meta.textContent = item.meta || formatDuration(item.duration);
     const badge = document.createElement('span');
     badge.className = 'badge';
     badge.dataset.state = badgeState(item.status);
@@ -155,7 +212,7 @@ function setDownloadProgress(percent) {
 function resetDownloadButton(label = defaultSaveLabel()) {
   els.downloadLabel.textContent = label;
   els.download.disabled = false;
-  els.download.classList.remove('is-working');
+  els.download.classList.remove('is-working', 'is-indeterminate');
   setDownloadProgress(0);
   els.cancel.hidden = true;
 }
@@ -172,6 +229,31 @@ function setPipelineActivePlatform(platform) {
   }
   for (const wire of els.pipelineWires.querySelectorAll('[data-wire]')) {
     wire.classList.toggle('is-active', !!platform && wire.dataset.wire === platform);
+  }
+}
+
+let refreshConvertPipeline = () => {};
+let selectConverterOutput = null;
+
+function setConvertPipelineConverting(active) {
+  els.convertPipeline?.classList.toggle('is-converting', !!active);
+}
+
+function setConvertPipelineState(inputExt, activeCategory) {
+  if (!els.convertPipeline) return;
+  if (els.convertPipelineInputLabel) {
+    els.convertPipelineInputLabel.textContent = inputExt ? `${inputExt} file` : 'Your file';
+  }
+  els.convertPipeline.classList.toggle('has-active-output', !!activeCategory);
+  let matchedGroup = null;
+  for (const node of els.convertPipeline.querySelectorAll('.output-node')) {
+    const groups = (node.dataset.outGroup || '').split(',');
+    const isMatch = !!activeCategory && groups.includes(activeCategory);
+    node.classList.toggle('active', isMatch);
+    if (isMatch) matchedGroup = node.dataset.outGroup;
+  }
+  for (const wire of els.convertPipelineWires.querySelectorAll('[data-out-wire]')) {
+    wire.classList.toggle('is-active', !!matchedGroup && wire.dataset.outWire === matchedGroup);
   }
 }
 
@@ -258,7 +340,7 @@ async function startDownload() {
   setWindowStatus('working', 'Preparing stream...');
   els.downloadLabel.textContent = 'Preparing stream...';
   els.download.disabled = true;
-  els.download.classList.add('is-working');
+  els.download.classList.add('is-working', 'is-indeterminate');
   setPipelineDownloading(true);
   setDownloadProgress(0);
   els.cancel.hidden = false;
@@ -413,6 +495,7 @@ function formatProgressLabels(phase, whole, speed) {
 
 api.on('job:progress', ({ id, percent, speed, phase }) => {
   if (id !== jobId) return;
+  els.download.classList.remove('is-indeterminate');
   lastPercent = Math.max(lastPercent, Math.min(99, percent));
   const whole = Math.floor(lastPercent);
   setDownloadProgress(lastPercent);
@@ -443,6 +526,584 @@ api.on('job:failed', ({ id, message }) => {
   setStatus('Failed');
   setMessage(message, true);
 });
+
+/* Mode tabs (Downloader | Converter) */
+(function initModeTabs() {
+  const tabs = [els.tabDownloader, els.tabConverter].filter(Boolean);
+  const panels = {
+    downloader: els.panelDownloader,
+    converter: els.panelConverter,
+  };
+  if (tabs.length < 2) return;
+
+  function selectMode(mode, moveFocus = false) {
+    if (!panels[mode]) return;
+    activeMode = mode;
+    for (const tab of tabs) {
+      const selected = tab.dataset.mode === mode;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      if (selected && moveFocus) tab.focus();
+    }
+    for (const [key, panel] of Object.entries(panels)) {
+      if (!panel) continue;
+      if (key === mode) panel.removeAttribute('hidden');
+      else panel.setAttribute('hidden', 'until-found');
+    }
+    if (els.windowFormats) {
+      els.windowFormats.textContent = mode === 'converter' ? 'LOCAL · ALL FORMATS' : 'MP4 · MP3';
+    }
+    if (els.pipeline) els.pipeline.hidden = mode !== 'downloader';
+    if (els.convertPipeline) els.convertPipeline.hidden = mode !== 'converter';
+    if (mode === 'converter') requestAnimationFrame(() => refreshConvertPipeline());
+    renderWindowStatus();
+  }
+
+  for (const tab of tabs) {
+    tab.addEventListener('click', () => selectMode(tab.dataset.mode));
+  }
+
+  els.modeTabs?.addEventListener('keydown', (e) => {
+    const idx = tabs.indexOf(document.activeElement);
+    if (idx === -1) return;
+    let next = -1;
+    if (e.key === 'ArrowRight') next = (idx + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') next = (idx - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = tabs.length - 1;
+    if (next !== -1) {
+      e.preventDefault();
+      selectMode(tabs[next].dataset.mode, true);
+    }
+  });
+
+  panels.downloader?.addEventListener('beforematch', () => selectMode('downloader'));
+  panels.converter?.addEventListener('beforematch', () => selectMode('converter'));
+})();
+
+/* Universal Local Converter (Video, Audio, Images, Documents, Data & Sheets) */
+(function initConverter() {
+  if (!els.convertBody) return;
+
+  const QUALITY_TIERS = [
+    { value: 'high', label: 'High' },
+    { value: 'balanced', label: 'Balanced' },
+    { value: 'small', label: 'Small' },
+  ];
+  const BITRATE_TIERS = [
+    { value: '320', label: '320k' },
+    { value: '192', label: '192k' },
+    { value: '128', label: '128k' },
+  ];
+  const PAGE_TIERS = [
+    { value: 'a4', label: 'A4' },
+    { value: 'letter', label: 'Letter' },
+  ];
+  const JSON_TIERS = [
+    { value: 'pretty', label: 'Pretty' },
+    { value: 'compact', label: 'Compact' },
+  ];
+
+  const CONVERT_SPECS = {
+    video: [
+      { value: 'mp4', label: 'MP4', tierLabel: 'Quality', tiers: QUALITY_TIERS, def: 'balanced' },
+      { value: 'mkv', label: 'MKV', tierLabel: 'Quality', tiers: QUALITY_TIERS, def: 'balanced' },
+      { value: 'mov', label: 'MOV', tierLabel: 'Quality', tiers: QUALITY_TIERS, def: 'balanced' },
+      { value: 'webm', label: 'WEBM', tierLabel: 'Quality', tiers: QUALITY_TIERS, def: 'balanced' },
+      { value: 'gif', label: 'GIF', tierLabel: 'Quality', tiers: QUALITY_TIERS, def: 'balanced' },
+    ],
+    audio: [
+      { value: 'mp3', label: 'MP3', tierLabel: 'Bitrate', tiers: BITRATE_TIERS, def: '320' },
+      { value: 'wav', label: 'WAV', tierLabel: 'Quality', tiers: [{ value: 'lossless', label: 'Lossless' }], def: 'lossless' },
+      { value: 'flac', label: 'FLAC', tierLabel: 'Quality', tiers: [{ value: 'lossless', label: 'Lossless' }], def: 'lossless' },
+      { value: 'm4a', label: 'M4A', tierLabel: 'Bitrate', tiers: BITRATE_TIERS, def: '320' },
+      { value: 'ogg', label: 'OGG', tierLabel: 'Bitrate', tiers: BITRATE_TIERS, def: '192' },
+    ],
+    image: [
+      { value: 'png', label: 'PNG', tierLabel: 'Quality', tiers: [{ value: 'lossless', label: 'Lossless' }], def: 'lossless' },
+      { value: 'jpg', label: 'JPG', tierLabel: 'Quality', tiers: QUALITY_TIERS, def: 'balanced' },
+      { value: 'webp', label: 'WEBP', tierLabel: 'Quality', tiers: QUALITY_TIERS, def: 'balanced' },
+      { value: 'avif', label: 'AVIF', tierLabel: 'Quality', tiers: QUALITY_TIERS, def: 'balanced' },
+      { value: 'ico', label: 'ICO', tierLabel: 'Sizes', tiers: [{ value: 'multi', label: '16–256px' }], def: 'multi' },
+      { value: 'bmp', label: 'BMP', tierLabel: 'Quality', tiers: [{ value: 'lossless', label: 'Lossless' }], def: 'lossless' },
+      { value: 'pdf', label: 'PDF', tierLabel: 'Page size', tiers: PAGE_TIERS, def: 'a4' },
+    ],
+    document: [
+      { value: 'pdf', label: 'PDF', tierLabel: 'Page size', tiers: PAGE_TIERS, def: 'a4' },
+      { value: 'docx', label: 'DOCX', tierLabel: 'Format', tiers: [{ value: 'standard', label: 'Word' }], def: 'standard' },
+      { value: 'html', label: 'HTML', tierLabel: 'Format', tiers: [{ value: 'styled', label: 'Styled' }], def: 'styled' },
+      { value: 'md', label: 'MD', tierLabel: 'Format', tiers: [{ value: 'gfm', label: 'Markdown' }], def: 'gfm' },
+      { value: 'txt', label: 'TXT', tierLabel: 'Format', tiers: [{ value: 'utf8', label: 'Plain UTF-8' }], def: 'utf8' },
+    ],
+    data: [
+      { value: 'xlsx', label: 'XLSX', tierLabel: 'Format', tiers: [{ value: 'styled', label: 'Workbook' }], def: 'styled' },
+      { value: 'csv', label: 'CSV', tierLabel: 'Format', tiers: [{ value: 'utf8', label: 'UTF-8' }], def: 'utf8' },
+      { value: 'json', label: 'JSON', tierLabel: 'Style', tiers: JSON_TIERS, def: 'pretty' },
+      { value: 'yaml', label: 'YAML', tierLabel: 'Format', tiers: [{ value: 'standard', label: 'Standard' }], def: 'standard' },
+      { value: 'xml', label: 'XML', tierLabel: 'Style', tiers: JSON_TIERS, def: 'pretty' },
+      { value: 'html', label: 'HTML', tierLabel: 'Format', tiers: [{ value: 'table', label: 'Table' }], def: 'table' },
+      { value: 'pdf', label: 'PDF', tierLabel: 'Page size', tiers: PAGE_TIERS, def: 'a4' },
+    ],
+  };
+
+  const KIND_LABELS = {
+    video: 'Local video',
+    audio: 'Local audio',
+    image: 'Image file',
+    document: 'Document',
+    data: 'Spreadsheet / Data',
+  };
+
+  let fileInfo = null;
+  let convertCategory = 'video';
+  let convertFormat = 'mp4';
+  let convertQuality = 'balanced';
+  let convertJobId = null;
+  let convertSavedId = null;
+  let convertRecent = null;
+  let convertPercent = 0;
+
+  function availableFormats() {
+    const list = CONVERT_SPECS[convertCategory] || [];
+    if (convertCategory === 'document' && fileInfo?.ext?.toLowerCase() === 'pdf') {
+      return list.filter((f) => f.value !== 'pdf');
+    }
+    return list;
+  }
+
+  function currentFormatSpec() {
+    const list = availableFormats();
+    return list.find((f) => f.value === convertFormat) || list[0];
+  }
+
+  function setConvertMessage(text, isError = false) {
+    els.convertMessage.textContent = text;
+    els.convertMessage.classList.toggle('error', isError);
+  }
+
+  function setConvertRecentStatus(status) {
+    if (!convertRecent) return;
+    convertRecent.status = status;
+    renderRecent();
+  }
+
+  function setConvertProgress(percent) {
+    els.convertStart.style.setProperty('--progress', `${Math.max(0, Math.min(100, percent))}%`);
+  }
+
+  function setConvertIndeterminate(active) {
+    els.convertStart.classList.toggle('is-indeterminate', !!active);
+    if (active) setConvertProgress(0);
+  }
+
+  function defaultConvertLabel() {
+    const fmt = convertFormat.toUpperCase();
+    if (convertCategory === 'audio' && (convertFormat === 'mp3' || convertFormat === 'm4a' || convertFormat === 'ogg')) {
+      return `Convert to ${convertQuality} kbps ${fmt}`;
+    }
+    return `Convert to ${fmt}`;
+  }
+
+  function resetConvertButton(label = defaultConvertLabel()) {
+    els.convertStartLabel.textContent = label;
+    els.convertStart.disabled = false;
+    els.convertStart.classList.remove('is-working', 'is-indeterminate');
+    setConvertProgress(0);
+    els.convertCancel.hidden = true;
+  }
+
+  function stopConvertJob() {
+    if (convertJobId) api.cancelConvert(convertJobId);
+    convertJobId = null;
+    convertPercent = 0;
+    els.convertAfter.hidden = true;
+    convertSavedId = null;
+    setConvertPipelineConverting(false);
+    if (fileInfo) {
+      resetConvertButton();
+      setWindowStatus('ready', 'Ready to convert', 'converter');
+    }
+  }
+
+  function updateConvertSpec() {
+    if (!fileInfo) return;
+    const spec = currentFormatSpec();
+    const fmt = spec.label;
+    const tierObj = spec.tiers.find((t) => t.value === convertQuality);
+    const tierLabel = tierObj?.label || '';
+    els.convertSpec.textContent = tierLabel ? `→ ${fmt} · ${tierLabel}` : `→ ${fmt}`;
+    if (!convertJobId) {
+      els.convertStartLabel.textContent = defaultConvertLabel();
+    }
+    setConvertPipelineState(fileInfo.ext, convertCategory);
+  }
+
+  function renderConvertQuality() {
+    const spec = currentFormatSpec();
+    const tiers = spec.tiers || [];
+    if (!tiers.some((t) => t.value === convertQuality)) {
+      convertQuality = spec.def || tiers[0]?.value || '';
+    }
+    els.convertQualityLabel.textContent = spec.tierLabel || 'Quality';
+    els.convertQuality.replaceChildren(...tiers.map((t) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tier-btn';
+      btn.dataset.value = t.value;
+      btn.setAttribute('role', 'radio');
+      const isActive = t.value === convertQuality;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-checked', String(isActive));
+      btn.textContent = t.label;
+      btn.addEventListener('click', () => {
+        if (convertQuality === t.value) return;
+        convertQuality = t.value;
+        stopConvertJob();
+        renderConvertQuality();
+        updateConvertSpec();
+      });
+      return btn;
+    }));
+  }
+
+  function renderConvertFormats() {
+    const list = availableFormats();
+    if (!list.some((f) => f.value === convertFormat)) {
+      convertFormat = list[0].value;
+      convertQuality = list[0].def;
+    }
+    els.convertFormats.replaceChildren(...list.map((f) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tier-btn';
+      btn.dataset.value = f.value;
+      btn.setAttribute('role', 'radio');
+      const isActive = f.value === convertFormat;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-checked', String(isActive));
+      btn.textContent = f.label;
+      btn.addEventListener('click', () => {
+        if (convertFormat === f.value) return;
+        convertFormat = f.value;
+        convertQuality = f.def;
+        stopConvertJob();
+        renderConvertFormats();
+        renderConvertQuality();
+        updateConvertSpec();
+      });
+      return btn;
+    }));
+  }
+
+  function syncCategoryRadios() {
+    const isMedia = fileInfo?.family === 'media' || (!fileInfo?.family && (fileInfo?.hasVideo || fileInfo?.hasAudio));
+    els.convertCategoryGroup.hidden = !isMedia;
+    if (!isMedia) return;
+
+    const videoInput = els.convertCatVideoLabel.querySelector('input');
+    const audioInput = els.convertCatAudioLabel.querySelector('input');
+    const allowVideo = !!fileInfo?.hasVideo;
+    const allowAudio = !!fileInfo?.hasAudio;
+
+    videoInput.disabled = !allowVideo;
+    audioInput.disabled = !allowAudio;
+    els.convertCatVideoLabel.classList.toggle('is-disabled', !allowVideo);
+    els.convertCatAudioLabel.classList.toggle('is-disabled', !allowAudio);
+
+    if (convertCategory === 'video' && !allowVideo) convertCategory = 'audio';
+    if (convertCategory === 'audio' && !allowAudio) convertCategory = 'video';
+
+    videoInput.checked = convertCategory === 'video';
+    audioInput.checked = convertCategory === 'audio';
+  }
+
+  function pickDefaultFormat(category, srcExt) {
+    const e = (srcExt || '').toLowerCase();
+    if (category === 'video') return 'mp4';
+    if (category === 'audio') return e === 'mp3' ? 'wav' : 'mp3';
+    if (category === 'image') return e === 'png' ? 'webp' : 'png';
+    if (category === 'document') return e === 'pdf' ? 'docx' : 'pdf';
+    if (category === 'data') {
+      if (e === 'xlsx') return 'csv';
+      if (e === 'csv' || e === 'tsv') return 'xlsx';
+      if (e === 'json') return 'yaml';
+      return 'json';
+    }
+    return CONVERT_SPECS[category][0].value;
+  }
+
+  function loadProbedFile(infoObj) {
+    stopConvertJob();
+    fileInfo = infoObj;
+    els.convertBody.classList.add('has-result');
+    els.convertDropzone.hidden = true;
+    els.convertCard.hidden = false;
+    setConvertMessage('');
+
+    const family = infoObj.family || 'media';
+    convertCategory = infoObj.kind || (infoObj.hasVideo ? 'video' : 'audio');
+
+    if (els.convertBadge) els.convertBadge.dataset.family = family;
+    els.convertExt.textContent = infoObj.ext.slice(0, 5);
+    els.convertKindLabel.textContent = KIND_LABELS[convertCategory] || 'Local file';
+    els.convertName.textContent = infoObj.name;
+
+    if (infoObj.metaSummary) {
+      els.convertMeta.textContent = infoObj.metaSummary;
+    } else {
+      const metaParts = [];
+      if (infoObj.width && infoObj.height) metaParts.push(`${infoObj.width}×${infoObj.height}`);
+      if (infoObj.duration) metaParts.push(formatDuration(infoObj.duration));
+      const codecs = [infoObj.vcodec, infoObj.acodec].filter(Boolean).join(' / ');
+      if (codecs) metaParts.push(codecs);
+      els.convertMeta.textContent = metaParts.join(' · ') || 'Media file';
+    }
+    els.convertSize.textContent = formatBytes(infoObj.size);
+
+    convertFormat = pickDefaultFormat(convertCategory, infoObj.ext);
+    convertQuality = currentFormatSpec().def;
+
+    syncCategoryRadios();
+    renderConvertFormats();
+    renderConvertQuality();
+    updateConvertSpec();
+
+    convertRecent = {
+      title: infoObj.name,
+      duration: infoObj.duration || 0,
+      meta: infoObj.duration ? '' : infoObj.ext,
+      status: 'Ready',
+    };
+    recentItems = [convertRecent, ...recentItems].slice(0, 3);
+    renderRecent();
+    setWindowStatus('ready', 'Ready to convert', 'converter');
+  }
+
+  function clearFile() {
+    stopConvertJob();
+    fileInfo = null;
+    convertRecent = null;
+    els.convertCard.hidden = true;
+    els.convertDropzone.hidden = false;
+    els.convertBody.classList.remove('has-result');
+    setConvertMessage('');
+    setConvertPipelineState('', null);
+    setWindowStatus('idle', 'converter', 'converter');
+  }
+
+  async function chooseFile() {
+    setConvertMessage('');
+    setWindowStatus('working', 'Reading file...', 'converter');
+    try {
+      const probed = await api.chooseConvertFile();
+      if (!probed) {
+        if (!fileInfo) setWindowStatus('idle', 'converter', 'converter');
+        else setWindowStatus('ready', 'Ready to convert', 'converter');
+        return;
+      }
+      loadProbedFile(probed);
+    } catch (err) {
+      setWindowStatus('error', 'Could not read file', 'converter');
+      setConvertMessage(errorText(err), true);
+    }
+  }
+
+  async function probeDroppedPath(filePath) {
+    setConvertMessage('');
+    setWindowStatus('working', 'Reading file...', 'converter');
+    try {
+      const probed = await api.probeFile(filePath);
+      loadProbedFile(probed);
+    } catch (err) {
+      setWindowStatus('error', 'Could not read file', 'converter');
+      setConvertMessage(errorText(err), true);
+    }
+  }
+
+  async function startConvert() {
+    if (!fileInfo || convertJobId) return;
+    convertSavedId = null;
+    convertPercent = 0;
+    els.convertAfter.hidden = true;
+    setConvertMessage('');
+    setConvertRecentStatus('Working');
+    setWindowStatus('working', 'Preparing...', 'converter');
+    els.convertStartLabel.textContent = 'Preparing...';
+    els.convertStart.disabled = true;
+    els.convertStart.classList.add('is-working');
+    setConvertIndeterminate(true);
+    setConvertPipelineConverting(true);
+    els.convertCancel.hidden = false;
+    try {
+      convertJobId = await api.startConvert({
+        filePath: fileInfo.path,
+        category: convertCategory,
+        format: convertFormat,
+        quality: convertQuality,
+      });
+    } catch (err) {
+      setConvertPipelineConverting(false);
+      setConvertRecentStatus('Failed');
+      setWindowStatus('error', 'Conversion failed', 'converter');
+      setConvertMessage(errorText(err), true);
+      resetConvertButton();
+    }
+  }
+
+  selectConverterOutput = () => {
+    els.appWindow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    chooseFile();
+  };
+
+  els.convertPipelineInput?.addEventListener('click', () => {
+    els.appWindow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    chooseFile();
+  });
+
+  els.convertDropzone.addEventListener('click', (e) => {
+    if (e.target.closest('button')) return;
+    chooseFile();
+  });
+  els.convertChoose.addEventListener('click', chooseFile);
+  els.convertChange.addEventListener('click', chooseFile);
+  els.convertClear.addEventListener('click', clearFile);
+
+  document.querySelectorAll('input[name="convert-kind"]').forEach((radio) => {
+    radio.addEventListener('change', () => {
+      if (!fileInfo) return;
+      stopConvertJob();
+      convertCategory = radio.value;
+      convertFormat = pickDefaultFormat(convertCategory, fileInfo.ext);
+      convertQuality = currentFormatSpec().def;
+      renderConvertFormats();
+      renderConvertQuality();
+      updateConvertSpec();
+    });
+  });
+
+  els.convertStart.addEventListener('click', startConvert);
+  els.convertCancel.addEventListener('click', () => {
+    if (!convertJobId) return;
+    stopConvertJob();
+    setConvertRecentStatus('Ready');
+  });
+  els.convertOpenFile.addEventListener('click', () => convertSavedId && api.openFile(convertSavedId));
+  els.convertOpenFolder.addEventListener('click', () => convertSavedId && api.openFolder(convertSavedId));
+
+  /* Drag-and-drop support (safe in Electron 33 via webUtils.getPathForFile) */
+  window.addEventListener('dragover', (e) => e.preventDefault());
+  window.addEventListener('drop', (e) => e.preventDefault());
+
+  let dragDepth = 0;
+  els.convertBody.addEventListener('dragenter', (e) => {
+    e.preventDefault();
+    dragDepth += 1;
+    els.convertDropzone.classList.add('is-dragover');
+  });
+  els.convertBody.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  });
+  els.convertBody.addEventListener('dragleave', () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) els.convertDropzone.classList.remove('is-dragover');
+  });
+  els.convertBody.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dragDepth = 0;
+    els.convertDropzone.classList.remove('is-dragover');
+    const file = e.dataTransfer?.files?.[0];
+    if (!file) return;
+    const droppedPath = api.getPathForFile ? api.getPathForFile(file) : file.path;
+    if (droppedPath) probeDroppedPath(droppedPath);
+  });
+
+  function formatConvertLabels(phase, whole, speed) {
+    const fmt = convertFormat.toUpperCase();
+    const speedSuffix = speed ? ` · ${speed}` : '';
+    const hasPct = typeof whole === 'number';
+    switch (phase) {
+      case 'decoding':
+        return { button: 'Decoding image...', status: 'Decoding image...', badge: 'Decoding' };
+      case 'reading':
+        return { button: 'Reading document...', status: 'Reading document...', badge: 'Reading' };
+      case 'parsing':
+        return { button: 'Parsing data...', status: 'Parsing data...', badge: 'Parsing' };
+      case 'palette':
+        return { button: 'Analyzing colors...', status: 'Analyzing colors...', badge: 'Analyzing' };
+      case 'rasterizing':
+        return { button: 'Rasterizing image...', status: 'Rasterizing image...', badge: 'Working' };
+      case 'building-ico':
+        return hasPct
+          ? { button: `Building icons ${whole}%`, status: `Building icons ${whole}%`, badge: `${whole}%` }
+          : { button: 'Building icons...', status: 'Building icons...', badge: 'Working' };
+      case 'writing-rows':
+        return hasPct
+          ? { button: `Writing rows ${whole}%`, status: `Writing rows ${whole}%`, badge: `${whole}%` }
+          : { button: 'Writing spreadsheet...', status: 'Writing spreadsheet...', badge: 'Writing' };
+      case 'encoding-avif':
+        return { button: 'Encoding AVIF...', status: 'Encoding AVIF...', badge: 'Encoding' };
+      case 'encoding':
+        return { button: `Encoding ${fmt}...`, status: `Encoding ${fmt}...`, badge: 'Encoding' };
+      case 'rendering-pdf':
+        return { button: 'Rendering PDF...', status: 'Rendering PDF...', badge: 'Rendering' };
+      case 'building-docx':
+        return { button: 'Building DOCX...', status: 'Building DOCX...', badge: 'Building' };
+      case 'writing':
+        return { button: `Writing ${fmt}...`, status: `Writing ${fmt}...`, badge: 'Writing' };
+      case 'finalizing':
+        return { button: 'Finalizing...', status: 'Finalizing...', badge: 'Working' };
+      case 'saving':
+        return { button: 'Saving file...', status: 'Saving file...', badge: 'Saving' };
+      default:
+        return hasPct
+          ? { button: `Converting ${whole}%${speedSuffix}`, status: `Converting ${whole}%`, badge: `${whole}%` }
+          : { button: `Converting to ${fmt}...${speedSuffix}`, status: `Converting to ${fmt}...`, badge: 'Working' };
+    }
+  }
+
+  api.on('convert:progress', ({ id, percent, speed, phase }) => {
+    if (id !== convertJobId) return;
+    if (typeof percent === 'number' && Number.isFinite(percent)) {
+      setConvertIndeterminate(false);
+      convertPercent = Math.max(convertPercent, Math.min(100, percent));
+      const whole = Math.round(convertPercent);
+      setConvertProgress(convertPercent);
+      const labels = formatConvertLabels(phase, whole, speed);
+      els.convertStartLabel.textContent = labels.button;
+      setWindowStatus('working', labels.status, 'converter');
+      setConvertRecentStatus(labels.badge);
+    } else {
+      setConvertIndeterminate(true);
+      const labels = formatConvertLabels(phase, null, speed);
+      els.convertStartLabel.textContent = labels.button;
+      setWindowStatus('working', labels.status, 'converter');
+      setConvertRecentStatus(labels.badge);
+    }
+  });
+
+  api.on('convert:done', ({ id, name, size }) => {
+    if (id !== convertJobId) return;
+    convertJobId = null;
+    convertSavedId = id;
+    setConvertPipelineConverting(false);
+    resetConvertButton('Convert again');
+    els.convertAfter.hidden = false;
+    setWindowStatus('saved', 'Saved', 'converter');
+    setConvertRecentStatus('Saved');
+    setConvertMessage(`Saved ${name} (${formatBytes(size)})`);
+  });
+
+  api.on('convert:failed', ({ id, message }) => {
+    if (id !== convertJobId) return;
+    convertJobId = null;
+    setConvertPipelineConverting(false);
+    resetConvertButton();
+    setWindowStatus('error', 'Conversion failed', 'converter');
+    setConvertRecentStatus('Failed');
+    setConvertMessage(message, true);
+  });
+})();
 
 /* Download directory picker (defaults to user Downloads folder) */
 function renderDownloadDir(dir) {
@@ -818,6 +1479,245 @@ els.theme.addEventListener('click', () => {
       });
     }
   });
+  document.fonts?.ready?.then(layout);
+})();
+
+/* Animated Your file -> FFmpeg Engine -> Output Formats pipeline diagram (Converter tab) */
+(function initConvertPipeline() {
+  const stage = els.convertPipelineStage;
+  const svg = els.convertPipelineWires;
+  if (!stage || !svg) return;
+
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const outNodes = [...stage.querySelectorAll('.output-node')];
+  const hubBadge = els.convertPipelineHub?.querySelector('.hub-badge');
+  const portFractions = [0.22, 0.40, 0.60, 0.78];
+
+  const makeSvg = (tag, attrs = {}) => {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    return el;
+  };
+
+  const inTrack = makeSvg('path', { class: 'wire-track out-track', pathLength: 100 });
+  const inArrow = makeSvg('path', { class: 'wire-arrow' });
+  const inGlow = makeSvg('path', { class: 'wire-glow out-beam', pathLength: 100 });
+  const inBeam = makeSvg('path', { class: 'wire-beam out-beam', pathLength: 100 });
+  const inPort = makeSvg('circle', { class: 'wire-port', r: 2 });
+
+  els.convertWireTracks.append(inTrack, inArrow);
+  els.convertWireBeams.append(inGlow, inBeam);
+  els.convertWirePorts.append(inPort);
+
+  const outWires = outNodes.map((node, i) => {
+    const group = node.dataset.outGroup;
+    const track = makeSvg('path', { class: 'wire-track out-fan-track', 'data-out-wire': group, pathLength: 100 });
+    const glow = makeSvg('path', { class: 'wire-glow in-beam', 'data-out-wire': group, pathLength: 100 });
+    const beam = makeSvg('path', { class: 'wire-beam in-beam', 'data-out-wire': group, pathLength: 100 });
+    const hubPort = makeSvg('circle', { class: 'wire-port', r: 1.8 });
+    const dstPort = makeSvg('circle', { class: 'wire-port', r: 2 });
+
+    els.convertWireTracks.append(track);
+    els.convertWireBeams.append(glow, beam);
+    els.convertWirePorts.append(hubPort, dstPort);
+    return { group, node, track, glow, beam, hubPort, dstPort, frac: portFractions[i] };
+  });
+
+  const blurFilter = svg.querySelector('#convert-beam-blur');
+
+  function layout() {
+    if (els.convertPipeline.hidden) return;
+    const sRect = stage.getBoundingClientRect();
+    if (!sRect.width || !sRect.height) return;
+    const iRect = els.convertPipelineInput.getBoundingClientRect();
+    const hRect = els.convertPipelineHub.getBoundingClientRect();
+
+    svg.setAttribute('viewBox', `0 0 ${sRect.width} ${sRect.height}`);
+    if (blurFilter) {
+      blurFilter.setAttribute('width', String(sRect.width + 200));
+      blurFilter.setAttribute('height', String(sRect.height + 200));
+    }
+
+    const inCx = iRect.left - sRect.left + iRect.width / 2;
+    const inBottom = iRect.bottom - sRect.top;
+    const hubLeft = hRect.left - sRect.left;
+    const hubTop = hRect.top - sRect.top - 2;
+    const hubBottom = hRect.bottom - sRect.top;
+    const hubCx = hubLeft + hRect.width / 2;
+
+    const inD = `M ${inCx.toFixed(1)} ${inBottom.toFixed(1)} L ${hubCx.toFixed(1)} ${hubTop.toFixed(1)}`;
+    const arrowD = `M ${(hubCx - 4.8).toFixed(1)} ${(hubTop - 5.5).toFixed(1)} L ${hubCx.toFixed(1)} ${hubTop.toFixed(1)} L ${(hubCx + 4.8).toFixed(1)} ${(hubTop - 5.5).toFixed(1)}`;
+
+    inTrack.setAttribute('d', inD);
+    inGlow.setAttribute('d', inD);
+    inBeam.setAttribute('d', inD);
+    inArrow.setAttribute('d', arrowD);
+    inPort.setAttribute('cx', inCx.toFixed(1));
+    inPort.setAttribute('cy', inBottom.toFixed(1));
+
+    for (const w of outWires) {
+      const r = w.node.getBoundingClientRect();
+      const x1 = hubLeft + hRect.width * w.frac;
+      const y1 = hubBottom;
+      const x2 = r.left - sRect.left + r.width / 2;
+      const y2 = r.top - sRect.top;
+      const midY = y1 + (y2 - y1) * 0.46;
+      const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${x1.toFixed(1)} ${midY.toFixed(1)}, ${x2.toFixed(1)} ${midY.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+
+      w.track.setAttribute('d', d);
+      w.glow.setAttribute('d', d);
+      w.beam.setAttribute('d', d);
+      w.hubPort.setAttribute('cx', x1.toFixed(1));
+      w.hubPort.setAttribute('cy', y1.toFixed(1));
+      w.dstPort.setAttribute('cx', x2.toFixed(1));
+      w.dstPort.setAttribute('cy', y2.toFixed(1));
+    }
+  }
+
+  refreshConvertPipeline = () => {
+    layout();
+    if (!reducedMotion.matches) scheduleNext();
+  };
+
+  const order = [0, 2, 1, 3];
+  let step = 0;
+  let loopTimer = null;
+
+  function runAnim(el, keyframes, options) {
+    if (!el || reducedMotion.matches || els.convertPipeline.hidden) return null;
+    return el.animate(keyframes, options);
+  }
+
+  function after(ms, fn) {
+    setTimeout(() => {
+      if (!reducedMotion.matches && !els.convertPipeline.hidden && document.visibilityState !== 'hidden') fn();
+    }, ms);
+  }
+
+  function breatheHub() {
+    runAnim(els.convertPipelineHub, [
+      {
+        transform: 'scale(1)',
+        boxShadow: '0 0 0 3px var(--accent-ring), 0 14px 32px -10px color-mix(in srgb, var(--accent) 42%, rgba(0, 0, 0, 0.35))',
+      },
+      {
+        transform: 'scale(1.032)',
+        boxShadow: '0 0 0 6px var(--accent-ring), 0 18px 46px -6px color-mix(in srgb, var(--accent) 68%, rgba(0, 0, 0, 0.3))',
+        offset: 0.38,
+      },
+      {
+        transform: 'scale(1)',
+        boxShadow: '0 0 0 3px var(--accent-ring), 0 14px 32px -10px color-mix(in srgb, var(--accent) 42%, rgba(0, 0, 0, 0.35))',
+      },
+    ], { duration: 1500, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+
+    runAnim(hubBadge, [
+      { transform: 'scale(1)' },
+      { transform: 'scale(1.08)', offset: 0.38 },
+      { transform: 'scale(1)' },
+    ], { duration: 1400, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+
+    runAnim(els.convertHubGlow, [
+      { transform: 'scale(0.95)', opacity: 0.62 },
+      { transform: 'scale(1.2)', opacity: 1, offset: 0.4 },
+      { transform: 'scale(0.95)', opacity: 0.62 },
+    ], { duration: 1600, easing: 'ease-in-out' });
+
+    runAnim(els.convertHubWave, [
+      { transform: 'scale(0.76)', opacity: 0.58 },
+      { transform: 'scale(1.48)', opacity: 0 },
+    ], { duration: 1750, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
+  }
+
+  function breatheOutputNode(wire) {
+    runAnim(wire.dstPort, [
+      { transform: 'scale(1)', opacity: 0.75 },
+      { transform: 'scale(2.1)', opacity: 1, offset: 0.34 },
+      { transform: 'scale(1)', opacity: 0.72 },
+    ], { duration: 1100, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+
+    runAnim(wire.node, [
+      { transform: 'scale(1)' },
+      { transform: 'scale(1.03)', offset: 0.38 },
+      { transform: 'scale(1)' },
+    ], { duration: 1350, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+  }
+
+  function fireOutputFan() {
+    const activeWire = outWires.find((w) => w.node.classList.contains('active'));
+    const wire = activeWire || outWires[order[step++ % order.length]];
+    const converting = els.convertPipeline.classList.contains('is-converting');
+    const dur = converting ? 1200 : 1750;
+    const opts = { duration: dur, easing: 'cubic-bezier(0.35, 0, 0.2, 1)' };
+
+    runAnim(wire.beam, [
+      { strokeDashoffset: 24, opacity: 0 },
+      { opacity: 1, offset: 0.12 },
+      { opacity: 1, offset: 0.78 },
+      { strokeDashoffset: -104, opacity: 0 },
+    ], opts);
+    runAnim(wire.glow, [
+      { strokeDashoffset: 24, opacity: 0 },
+      { opacity: 0.52, offset: 0.12 },
+      { opacity: 0.52, offset: 0.78 },
+      { strokeDashoffset: -104, opacity: 0 },
+    ], opts);
+
+    after(Math.round(dur * 0.78), () => breatheOutputNode(wire));
+  }
+
+  function launchWave() {
+    if (reducedMotion.matches || els.convertPipeline.hidden || document.visibilityState === 'hidden') return;
+    const converting = els.convertPipeline.classList.contains('is-converting');
+    const inDur = converting ? 880 : 1200;
+    const opts = { duration: inDur, easing: 'cubic-bezier(0.4, 0, 0.2, 1)' };
+
+    runAnim(inBeam, [
+      { strokeDashoffset: 30, opacity: 0 },
+      { opacity: 1, offset: 0.14 },
+      { opacity: 1, offset: 0.78 },
+      { strokeDashoffset: -104, opacity: 0 },
+    ], opts);
+    runAnim(inGlow, [
+      { strokeDashoffset: 30, opacity: 0 },
+      { opacity: 0.55, offset: 0.14 },
+      { opacity: 0.55, offset: 0.78 },
+      { strokeDashoffset: -104, opacity: 0 },
+    ], opts);
+
+    after(Math.round(inDur * 0.76), () => {
+      breatheHub();
+      after(220, fireOutputFan);
+    });
+  }
+
+  function scheduleNext() {
+    clearTimeout(loopTimer);
+    if (reducedMotion.matches || els.convertPipeline.hidden) return;
+    const gap = els.convertPipeline.classList.contains('is-converting') ? 1900 : 3400;
+    loopTimer = setTimeout(() => {
+      launchWave();
+      scheduleNext();
+    }, gap);
+  }
+
+  for (const node of outNodes) {
+    node.addEventListener('click', () => {
+      if (selectConverterOutput) selectConverterOutput();
+    });
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && !els.convertPipeline.hidden && !reducedMotion.matches) {
+      scheduleNext();
+    } else {
+      clearTimeout(loopTimer);
+    }
+  });
+
+  const ro = new ResizeObserver(layout);
+  ro.observe(stage);
   document.fonts?.ready?.then(layout);
 })();
 

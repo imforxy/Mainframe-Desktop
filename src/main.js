@@ -6,6 +6,10 @@ const os = require('node:os');
 const path = require('node:path');
 const { validateUrl, assertPublicHost } = require('./url');
 const ytdlp = require('./ytdlp');
+const converter = require('./converter');
+const imageConverter = require('./converters/image');
+const documentConverter = require('./converters/document');
+const dataConverter = require('./converters/data');
 
 const binDir = app.isPackaged
   ? path.join(process.resourcesPath, 'bin')
@@ -14,10 +18,13 @@ const YTDLP = path.join(binDir, 'yt-dlp.exe');
 const FFMPEG = path.join(binDir, 'ffmpeg.exe');
 const MAX_JOBS = 3;
 const JOB_TIMEOUT_MS = 15 * 60 * 1000;
+const CONVERT_TIMEOUT_MS = 30 * 60 * 1000;
 const RESOLVE_TIMEOUT_MS = 60 * 1000;
+const PROBE_TIMEOUT_MS = 15 * 1000;
 const ALLOWED_EXTERNAL_URLS = new Set(['https://github.com/imforxy']);
 
 const jobs = new Map(); // id -> { child, dir, sender, kind, title, quality, stderr, cancelled, timedOut, timer }
+const convertJobs = new Map(); // id -> { child, dir, sender, outFile, baseName, format, stderr, cancelled, timedOut, timer }
 const saved = new Map(); // id -> absolute path of the saved file
 let mainWindow = null;
 
@@ -59,8 +66,279 @@ function send(sender, channel, payload) {
   if (!sender.isDestroyed()) sender.send(channel, payload);
 }
 
-function spawnError(e) {
-  return e.code === 'ENOENT' ? 'yt-dlp is missing. Run npm run fetch-binaries.' : e.message;
+function spawnError(e, tool = 'yt-dlp') {
+  return e.code === 'ENOENT' ? `${tool} is missing. Run npm run fetch-binaries.` : e.message;
+}
+
+function probeMediaWithFfmpeg(resolved, sizeBytes) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(FFMPEG, ['-hide_banner', '-i', resolved], { windowsHide: true });
+    child.stderr.setEncoding('utf8');
+    let err = '';
+    let settled = false;
+    const done = (fn) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
+    const timer = setTimeout(() => {
+      killTree(child);
+      done(() => reject(new Error('Reading that file took too long.')));
+    }, PROBE_TIMEOUT_MS);
+
+    child.stderr.on('data', (chunk) => { err += chunk; });
+    child.on('error', (e) => done(() => reject(new Error(spawnError(e, 'ffmpeg')))));
+    child.on('close', () => {
+      done(() => {
+        const info = converter.parseProbeStderr(err, resolved, sizeBytes);
+        if (!info.hasVideo && !info.hasAudio) {
+          return reject(new Error('That file format is not supported.'));
+        }
+        resolve(info);
+      });
+    });
+  });
+}
+
+async function probeLocalFile(filePath) {
+  if (typeof filePath !== 'string' || !filePath.trim()) {
+    throw new Error('Choose a file first.');
+  }
+  const resolved = path.resolve(filePath);
+  let stat;
+  try {
+    stat = fs.statSync(resolved);
+  } catch {
+    throw new Error('Could not find that file.');
+  }
+  if (!stat.isFile()) throw new Error('Please select a file, not a folder.');
+
+  const family = converter.detectFileFamily(resolved);
+  if (family === 'image') return imageConverter.probeImage(resolved, stat.size, FFMPEG);
+  if (family === 'document') return documentConverter.probeDocument(resolved, stat.size);
+  if (family === 'data') return dataConverter.probeData(resolved, stat.size);
+  return probeMediaWithFfmpeg(resolved, stat.size);
+}
+
+function setTaskbarProgress(sender, percent) {
+  const win = BrowserWindow.fromWebContents(sender);
+  if (!win || win.isDestroyed()) return;
+  if (typeof percent === 'number' && Number.isFinite(percent)) {
+    win.setProgressBar(Math.max(0, Math.min(1, percent / 100)), { mode: 'normal' });
+  } else {
+    win.setProgressBar(2, { mode: 'indeterminate' });
+  }
+}
+
+function clearTaskbarProgress(sender) {
+  const win = BrowserWindow.fromWebContents(sender);
+  if (!win || win.isDestroyed()) return;
+  win.setProgressBar(-1);
+}
+
+function cancelConvertJob(id) {
+  const job = convertJobs.get(id);
+  if (!job) return;
+  job.cancelled = true;
+  if (job.child) killTree(job.child);
+  clearTaskbarProgress(job.sender);
+}
+
+async function finishConvertJob(id, code, errorMsg = '') {
+  const job = convertJobs.get(id);
+  if (!job) return;
+  convertJobs.delete(id);
+  clearTimeout(job.timer);
+  try {
+    if (job.cancelled) return;
+    if (job.timedOut) return send(job.sender, 'convert:failed', { id, message: 'Conversion timed out after 30 minutes.' });
+    if (code !== 0 || !fs.existsSync(job.outFile)) {
+      return send(job.sender, 'convert:failed', {
+        id,
+        message: errorMsg || converter.errorFromFfmpegStderr(job.stderr) || 'Conversion failed.',
+      });
+    }
+    const savingPct = job.hadDeterminate ? 99 : null;
+    send(job.sender, 'convert:progress', { id, percent: savingPct, speed: null, phase: 'saving' });
+    setTaskbarProgress(job.sender, savingPct);
+    const name = converter.outputFilename(job.baseName, job.category, job.format);
+    const targetDir = getDownloadDir();
+    fs.mkdirSync(targetDir, { recursive: true });
+    const dest = uniquePath(targetDir, name);
+    await moveFile(job.outFile, dest);
+    const outSize = fs.statSync(dest).size;
+    saved.set(id, dest);
+    send(job.sender, 'convert:done', { id, name: path.basename(dest), size: outSize });
+  } catch {
+    send(job.sender, 'convert:failed', { id, message: 'Could not save the converted file.' });
+  } finally {
+    clearTaskbarProgress(job.sender);
+    try {
+      fs.rmSync(job.dir, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
+async function startConvertJob(sender, { filePath, category, format, quality }) {
+  if (jobs.size + convertJobs.size >= MAX_JOBS) throw new Error('Three jobs are already running.');
+  if (typeof filePath !== 'string' || !filePath.trim()) {
+    throw new Error('Choose a file first.');
+  }
+  const resolved = path.resolve(filePath);
+  let stat;
+  try {
+    stat = fs.statSync(resolved);
+  } catch {
+    throw new Error('Could not find that file.');
+  }
+  if (!stat.isFile()) throw new Error('Please select a file, not a folder.');
+
+  const family = converter.detectFileFamily(resolved);
+  let probe;
+  if (family === 'media') {
+    probe = await probeMediaWithFfmpeg(resolved, stat.size);
+  } else {
+    probe = {
+      family,
+      path: resolved,
+      baseName: path.basename(resolved, path.extname(resolved)),
+      kind: family,
+      hasVideo: false,
+      hasAudio: false,
+      duration: 0,
+    };
+  }
+
+  const resolvedCategory = category || probe.kind;
+  const spec = converter.getFormatSpec(resolvedCategory, format);
+  if (!spec) throw new Error('Unsupported output format.');
+  const resolvedQuality = quality ? String(quality) : spec.defaultQuality;
+  if (!converter.isValidQuality(resolvedCategory, format, resolvedQuality)) {
+    throw new Error('Unsupported quality preset.');
+  }
+
+  if (resolvedCategory === 'video' && !probe.hasVideo) {
+    throw new Error('This file has no video stream. Pick an audio format.');
+  }
+  if (resolvedCategory === 'audio' && !probe.hasAudio) {
+    throw new Error('This file has no audio stream.');
+  }
+  if (resolvedCategory === 'image' && probe.family !== 'image') {
+    throw new Error('Please choose an image file for image conversion.');
+  }
+  if (resolvedCategory === 'document' && probe.family !== 'document') {
+    throw new Error('Please choose a document file for document conversion.');
+  }
+  if (resolvedCategory === 'data' && probe.family !== 'data') {
+    throw new Error('Please choose a spreadsheet or data file.');
+  }
+
+  const id = crypto.randomUUID();
+  const dir = path.join(os.tmpdir(), 'mainframe-convert', id);
+  fs.mkdirSync(dir, { recursive: true });
+  const outFile = path.join(dir, `output.${spec.ext}`);
+
+  const job = {
+    child: null,
+    dir,
+    sender,
+    outFile,
+    baseName: probe.baseName,
+    category: resolvedCategory,
+    format,
+    stderr: '',
+    hadDeterminate: false,
+    cancelled: false,
+    timedOut: false,
+    timer: null,
+  };
+  job.timer = setTimeout(() => {
+    job.timedOut = true;
+    if (job.child) killTree(job.child);
+  }, CONVERT_TIMEOUT_MS);
+  convertJobs.set(id, job);
+
+  const emitProgress = (percent, phase, speed = null) => {
+    if (job.cancelled) return;
+    if (typeof percent === 'number' && Number.isFinite(percent)) {
+      job.hadDeterminate = true;
+    }
+    send(sender, 'convert:progress', { id, percent, speed, phase });
+    setTaskbarProgress(sender, percent);
+  };
+
+  // Non-FFmpeg families (image, document, data) run asynchronously in main/sandboxed Chromium
+  if (resolvedCategory === 'image' || resolvedCategory === 'document' || resolvedCategory === 'data') {
+    const run = async () => {
+      try {
+        if (resolvedCategory === 'image') {
+          await imageConverter.convertImage({
+            inputPath: probe.path,
+            outputPath: outFile,
+            format,
+            quality: resolvedQuality,
+            ffmpegPath: FFMPEG,
+            onProgress: emitProgress,
+          });
+        } else if (resolvedCategory === 'document') {
+          await documentConverter.convertDocument({
+            inputPath: probe.path,
+            outputPath: outFile,
+            format,
+            quality: resolvedQuality,
+            onProgress: emitProgress,
+          });
+        } else {
+          await dataConverter.convertData({
+            inputPath: probe.path,
+            outputPath: outFile,
+            format,
+            quality: resolvedQuality,
+            onProgress: emitProgress,
+          });
+        }
+        await finishConvertJob(id, 0);
+      } catch (err) {
+        await finishConvertJob(id, 1, err?.message || 'Conversion failed.');
+      }
+    };
+    setImmediate(run);
+    return id;
+  }
+
+  // Video & Audio via bundled FFmpeg (start on next tick so renderer stores job id before first event)
+  const args = converter.buildFfmpegArgs(probe.path, outFile, format, resolvedQuality, probe);
+  setImmediate(() => {
+    if (job.cancelled) return;
+    setTaskbarProgress(sender, null);
+    const child = spawn(FFMPEG, args, { windowsHide: true });
+    job.child = child;
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+
+    const trackProgress = converter.createConvertProgressTracker(probe.duration, format);
+    let pending = '';
+    child.stdout.on('data', (chunk) => {
+      const lines = (pending + chunk).split(/\r?\n/);
+      pending = lines.pop();
+      for (const line of lines) {
+        const progress = trackProgress(line);
+        if (!progress) continue;
+        emitProgress(progress.percent, progress.phase, progress.speed);
+      }
+    });
+    child.stderr.on('data', (chunk) => {
+      job.stderr = (job.stderr + chunk).slice(-4000);
+    });
+    child.on('error', (e) => {
+      job.stderr += spawnError(e, 'ffmpeg');
+    });
+    child.on('close', (code) => {
+      finishConvertJob(id, code);
+    });
+  });
+  return id;
 }
 
 function resolveInfo(url) {
@@ -272,6 +550,40 @@ ipcMain.handle('job:open-folder', (_e, id) => {
   if (file) shell.showItemInFolder(file);
 });
 
+ipcMain.handle('convert:choose-file', async (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const result = await dialog.showOpenDialog(win, {
+    title: 'Choose a file to convert',
+    defaultPath: getDownloadDir(),
+    properties: ['openFile'],
+    filters: [
+      { name: 'All supported files', extensions: converter.INPUT_EXTS },
+      { name: 'Video files', extensions: converter.INPUT_VIDEO_EXTS },
+      { name: 'Audio files', extensions: converter.INPUT_AUDIO_EXTS },
+      { name: 'Images', extensions: converter.INPUT_IMAGE_EXTS },
+      { name: 'Documents', extensions: converter.INPUT_DOCUMENT_EXTS },
+      { name: 'Spreadsheets & Data', extensions: converter.INPUT_DATA_EXTS },
+      { name: 'All files', extensions: ['*'] },
+    ],
+  });
+  if (result.canceled || !result.filePaths.length) return null;
+  return probeLocalFile(result.filePaths[0]);
+});
+
+ipcMain.handle('convert:probe', async (_e, filePath) => probeLocalFile(filePath));
+
+ipcMain.handle('convert:start', async (e, opts = {}) => {
+  const { filePath, category, format, quality } = opts;
+  return startConvertJob(e.sender, {
+    filePath: String(filePath ?? ''),
+    category: category ? String(category).toLowerCase() : '',
+    format: String(format ?? '').toLowerCase(),
+    quality: quality != null ? String(quality) : '',
+  });
+});
+
+ipcMain.handle('convert:cancel', (_e, id) => cancelConvertJob(id));
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
@@ -289,4 +601,5 @@ app.on('window-all-closed', () => app.quit());
 
 app.on('before-quit', () => {
   for (const id of [...jobs.keys()]) cancelJob(id);
+  for (const id of [...convertJobs.keys()]) cancelConvertJob(id);
 });
