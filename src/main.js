@@ -121,6 +121,31 @@ async function probeLocalFile(filePath) {
   return probeMediaWithFfmpeg(resolved, stat.size);
 }
 
+async function probeManyFiles(filePaths) {
+  const uniquePaths = [];
+  const seen = new Set();
+  for (const p of Array.isArray(filePaths) ? filePaths : []) {
+    if (typeof p !== 'string' || !p.trim()) continue;
+    const resolved = path.resolve(p);
+    if (!seen.has(resolved)) {
+      seen.add(resolved);
+      uniquePaths.push(resolved);
+    }
+  }
+  const items = [];
+  const skipped = [];
+  const chunkSize = 3;
+  for (let i = 0; i < uniquePaths.length; i += chunkSize) {
+    const chunk = uniquePaths.slice(i, i + chunkSize);
+    const results = await Promise.allSettled(chunk.map((p) => probeLocalFile(p)));
+    results.forEach((res, idx) => {
+      if (res.status === 'fulfilled') items.push(res.value);
+      else skipped.push({ path: chunk[idx], name: path.basename(chunk[idx]), reason: res.reason?.message || 'Unsupported file' });
+    });
+  }
+  return { items, skipped };
+}
+
 function setTaskbarProgress(sender, percent) {
   const win = BrowserWindow.fromWebContents(sender);
   if (!win || win.isDestroyed()) return;
@@ -128,6 +153,21 @@ function setTaskbarProgress(sender, percent) {
     win.setProgressBar(Math.max(0, Math.min(1, percent / 100)), { mode: 'normal' });
   } else {
     win.setProgressBar(2, { mode: 'indeterminate' });
+  }
+}
+
+function syncConvertTaskbar(sender) {
+  const senderJobs = [...convertJobs.values()].filter((j) => j.sender === sender && !j.cancelled);
+  if (!senderJobs.length) {
+    clearTaskbarProgress(sender);
+    return;
+  }
+  const allDeterminate = senderJobs.every((j) => typeof j.lastPercent === 'number');
+  if (allDeterminate) {
+    const avg = senderJobs.reduce((sum, j) => sum + j.lastPercent, 0) / senderJobs.length;
+    setTaskbarProgress(sender, avg);
+  } else {
+    setTaskbarProgress(sender, null);
   }
 }
 
@@ -142,7 +182,7 @@ function cancelConvertJob(id) {
   if (!job) return;
   job.cancelled = true;
   if (job.child) killTree(job.child);
-  clearTaskbarProgress(job.sender);
+  syncConvertTaskbar(job.sender);
 }
 
 async function finishConvertJob(id, code, errorMsg = '') {
@@ -160,6 +200,7 @@ async function finishConvertJob(id, code, errorMsg = '') {
       });
     }
     const savingPct = job.hadDeterminate ? 99 : null;
+    if (typeof savingPct === 'number') job.lastPercent = savingPct;
     send(job.sender, 'convert:progress', { id, percent: savingPct, speed: null, phase: 'saving' });
     setTaskbarProgress(job.sender, savingPct);
     const name = converter.outputFilename(job.baseName, job.category, job.format);
@@ -173,14 +214,14 @@ async function finishConvertJob(id, code, errorMsg = '') {
   } catch {
     send(job.sender, 'convert:failed', { id, message: 'Could not save the converted file.' });
   } finally {
-    clearTaskbarProgress(job.sender);
+    syncConvertTaskbar(job.sender);
     try {
       fs.rmSync(job.dir, { recursive: true, force: true });
     } catch {}
   }
 }
 
-async function startConvertJob(sender, { filePath, category, format, quality }) {
+async function startConvertJob(sender, { filePath, category, format, quality, maxSize }) {
   if (jobs.size + convertJobs.size >= MAX_JOBS) throw new Error('Three jobs are already running.');
   if (typeof filePath !== 'string' || !filePath.trim()) {
     throw new Error('Choose a file first.');
@@ -217,6 +258,10 @@ async function startConvertJob(sender, { filePath, category, format, quality }) 
   if (!converter.isValidQuality(resolvedCategory, format, resolvedQuality)) {
     throw new Error('Unsupported quality preset.');
   }
+  const resolvedMaxSize = Number(maxSize) || 0;
+  if (resolvedCategory === 'image' && !converter.isValidImageMaxSize(resolvedMaxSize)) {
+    throw new Error('Unsupported resize preset.');
+  }
 
   if (resolvedCategory === 'video' && !probe.hasVideo) {
     throw new Error('This file has no video stream. Pick an audio format.');
@@ -248,6 +293,7 @@ async function startConvertJob(sender, { filePath, category, format, quality }) 
     category: resolvedCategory,
     format,
     stderr: '',
+    lastPercent: null,
     hadDeterminate: false,
     cancelled: false,
     timedOut: false,
@@ -263,9 +309,12 @@ async function startConvertJob(sender, { filePath, category, format, quality }) 
     if (job.cancelled) return;
     if (typeof percent === 'number' && Number.isFinite(percent)) {
       job.hadDeterminate = true;
+      job.lastPercent = percent;
+    } else {
+      job.lastPercent = null;
     }
     send(sender, 'convert:progress', { id, percent, speed, phase });
-    setTaskbarProgress(sender, percent);
+    syncConvertTaskbar(sender);
   };
 
   // Non-FFmpeg families (image, document, data) run asynchronously in main/sandboxed Chromium
@@ -278,6 +327,7 @@ async function startConvertJob(sender, { filePath, category, format, quality }) 
             outputPath: outFile,
             format,
             quality: resolvedQuality,
+            maxSize: resolvedMaxSize,
             ffmpegPath: FFMPEG,
             onProgress: emitProgress,
           });
@@ -311,7 +361,7 @@ async function startConvertJob(sender, { filePath, category, format, quality }) 
   const args = converter.buildFfmpegArgs(probe.path, outFile, format, resolvedQuality, probe);
   setImmediate(() => {
     if (job.cancelled) return;
-    setTaskbarProgress(sender, null);
+    syncConvertTaskbar(sender);
     const child = spawn(FFMPEG, args, { windowsHide: true });
     job.child = child;
     child.stdout.setEncoding('utf8');
@@ -520,6 +570,8 @@ ipcMain.handle('settings:choose-dir', async (e) => {
   return chosen;
 });
 
+ipcMain.handle('settings:open-dir', () => shell.openPath(getDownloadDir()));
+
 ipcMain.handle('resolve', async (_e, raw) => {
   const url = validateUrl(raw);
   await assertPublicHost(url.hostname);
@@ -550,35 +602,51 @@ ipcMain.handle('job:open-folder', (_e, id) => {
   if (file) shell.showItemInFolder(file);
 });
 
+const CONVERTER_FILE_FILTERS = [
+  { name: 'All supported files', extensions: converter.INPUT_EXTS },
+  { name: 'Video files', extensions: converter.INPUT_VIDEO_EXTS },
+  { name: 'Audio files', extensions: converter.INPUT_AUDIO_EXTS },
+  { name: 'Images', extensions: converter.INPUT_IMAGE_EXTS },
+  { name: 'Documents', extensions: converter.INPUT_DOCUMENT_EXTS },
+  { name: 'Spreadsheets & Data', extensions: converter.INPUT_DATA_EXTS },
+  { name: 'All files', extensions: ['*'] },
+];
+
 ipcMain.handle('convert:choose-file', async (e) => {
   const win = BrowserWindow.fromWebContents(e.sender);
   const result = await dialog.showOpenDialog(win, {
     title: 'Choose a file to convert',
     defaultPath: getDownloadDir(),
     properties: ['openFile'],
-    filters: [
-      { name: 'All supported files', extensions: converter.INPUT_EXTS },
-      { name: 'Video files', extensions: converter.INPUT_VIDEO_EXTS },
-      { name: 'Audio files', extensions: converter.INPUT_AUDIO_EXTS },
-      { name: 'Images', extensions: converter.INPUT_IMAGE_EXTS },
-      { name: 'Documents', extensions: converter.INPUT_DOCUMENT_EXTS },
-      { name: 'Spreadsheets & Data', extensions: converter.INPUT_DATA_EXTS },
-      { name: 'All files', extensions: ['*'] },
-    ],
+    filters: CONVERTER_FILE_FILTERS,
   });
   if (result.canceled || !result.filePaths.length) return null;
   return probeLocalFile(result.filePaths[0]);
 });
 
+ipcMain.handle('convert:choose-files', async (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const result = await dialog.showOpenDialog(win, {
+    title: 'Choose files to convert',
+    defaultPath: getDownloadDir(),
+    properties: ['openFile', 'multiSelections'],
+    filters: CONVERTER_FILE_FILTERS,
+  });
+  if (result.canceled || !result.filePaths.length) return null;
+  return probeManyFiles(result.filePaths);
+});
+
 ipcMain.handle('convert:probe', async (_e, filePath) => probeLocalFile(filePath));
+ipcMain.handle('convert:probe-many', async (_e, filePaths) => probeManyFiles(filePaths));
 
 ipcMain.handle('convert:start', async (e, opts = {}) => {
-  const { filePath, category, format, quality } = opts;
+  const { filePath, category, format, quality, maxSize } = opts;
   return startConvertJob(e.sender, {
     filePath: String(filePath ?? ''),
     category: category ? String(category).toLowerCase() : '',
     format: String(format ?? '').toLowerCase(),
     quality: quality != null ? String(quality) : '',
+    maxSize: maxSize != null ? Number(maxSize) || 0 : 0,
   });
 });
 

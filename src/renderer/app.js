@@ -25,12 +25,14 @@ const els = {
   convertMessage: $('#convert-message'),
   convertCard: $('#convert-card'),
   convertBadge: $('#convert-badge'),
+  convertThumb: $('#convert-thumb'),
   convertExt: $('#convert-ext'),
   convertKindLabel: $('#convert-kind-label'),
   convertName: $('#convert-name'),
   convertMeta: $('#convert-meta'),
   convertSize: $('#convert-size'),
   convertSpec: $('#convert-spec'),
+  convertAddMore: $('#convert-add-more'),
   convertChange: $('#convert-change'),
   convertClear: $('#convert-clear'),
   convertCategoryGroup: $('#convert-category-group'),
@@ -38,6 +40,8 @@ const els = {
   convertCatAudioLabel: $('#convert-cat-audio-label'),
   convertQualityLabel: $('#convert-quality-label'),
   convertQuality: $('#convert-quality'),
+  convertResizeRow: $('#convert-resize-row'),
+  convertResize: $('#convert-resize'),
   convertFormats: $('#convert-formats'),
   convertStart: $('#convert-start'),
   convertStartLabel: $('#convert-start .btn-label'),
@@ -45,6 +49,28 @@ const els = {
   convertAfter: $('#convert-after'),
   convertOpenFile: $('#convert-open-file'),
   convertOpenFolder: $('#convert-open-folder'),
+  convertBatchCard: $('#convert-batch-card'),
+  batchTitle: $('#batch-title'),
+  batchSummary: $('#batch-summary'),
+  batchAdd: $('#batch-add'),
+  batchClear: $('#batch-clear'),
+  batchList: $('#batch-list'),
+  batchFamilyRow: $('#batch-family-row'),
+  batchFamilyTabs: $('#batch-family-tabs'),
+  batchCategoryGroup: $('#batch-category-group'),
+  batchCatVideoLabel: $('#batch-cat-video-label'),
+  batchCatAudioLabel: $('#batch-cat-audio-label'),
+  batchQualityLabel: $('#batch-quality-label'),
+  batchQuality: $('#batch-quality'),
+  batchResizeRow: $('#batch-resize-row'),
+  batchResize: $('#batch-resize'),
+  batchFormats: $('#batch-formats'),
+  batchStart: $('#batch-start'),
+  batchStartLabel: $('#batch-start .btn-label'),
+  batchCancel: $('#batch-cancel'),
+  batchAfter: $('#batch-after'),
+  batchOpenDir: $('#batch-open-dir'),
+  batchRetry: $('#batch-retry'),
   result: $('#result'),
   thumb: $('#thumb'),
   thumbFallback: $('#thumb-fallback'),
@@ -603,6 +629,12 @@ api.on('job:failed', ({ id, message }) => {
     { value: 'pretty', label: 'Pretty' },
     { value: 'compact', label: 'Compact' },
   ];
+  const IMAGE_RESIZE_TIERS = [
+    { value: '0', label: 'Original' },
+    { value: '1920', label: '1920px' },
+    { value: '1280', label: '1280px' },
+    { value: '800', label: '800px' },
+  ];
 
   const CONVERT_SPECS = {
     video: [
@@ -654,26 +686,98 @@ api.on('job:failed', ({ id, message }) => {
     data: 'Spreadsheet / Data',
   };
 
+  const FAMILY_TAB_LABELS = {
+    media: 'Video & Audio',
+    image: 'Images',
+    document: 'Documents',
+    data: 'Data & Sheets',
+  };
+
   let fileInfo = null;
   let convertCategory = 'video';
   let convertFormat = 'mp4';
   let convertQuality = 'balanced';
+  let convertMaxSize = 0;
   let convertJobId = null;
   let convertSavedId = null;
   let convertRecent = null;
   let convertPercent = 0;
 
-  function availableFormats() {
-    const list = CONVERT_SPECS[convertCategory] || [];
-    if (convertCategory === 'document' && fileInfo?.ext?.toLowerCase() === 'pdf') {
+  let batchItems = [];
+  let batchTargets = {};
+  let batchActiveFamily = 'image';
+  let batchRunning = false;
+  let batchUidSeq = 0;
+  const batchJobsById = new Map();
+  const BATCH_CONCURRENCY = 2;
+
+  function supportsImageResize(category, format) {
+    return category === 'image' && format !== 'ico' && format !== 'pdf';
+  }
+
+  function availableFormatsFor(category, srcExt) {
+    const list = CONVERT_SPECS[category] || [];
+    if (category === 'document' && srcExt && srcExt.toLowerCase() === 'pdf') {
       return list.filter((f) => f.value !== 'pdf');
     }
     return list;
   }
 
-  function currentFormatSpec() {
-    const list = availableFormats();
-    return list.find((f) => f.value === convertFormat) || list[0];
+  function formatSpecFor(category, format, srcExt = '') {
+    const list = availableFormatsFor(category, srcExt);
+    return list.find((f) => f.value === format) || list[0];
+  }
+
+  function pickDefaultFormat(category, srcExt) {
+    const e = (srcExt || '').toLowerCase();
+    if (category === 'video') return 'mp4';
+    if (category === 'audio') return e === 'mp3' ? 'wav' : 'mp3';
+    if (category === 'image') return e === 'png' ? 'webp' : 'png';
+    if (category === 'document') return e === 'pdf' ? 'docx' : 'pdf';
+    if (category === 'data') {
+      if (e === 'xlsx') return 'csv';
+      if (e === 'csv' || e === 'tsv') return 'xlsx';
+      if (e === 'json') return 'yaml';
+      return 'json';
+    }
+    return CONVERT_SPECS[category][0].value;
+  }
+
+  function formatTargetSummary(category, format, quality, maxSize) {
+    const spec = formatSpecFor(category, format);
+    const tierObj = spec.tiers.find((t) => t.value === quality);
+    const parts = [spec.label];
+    if (tierObj?.label) parts.push(tierObj.label);
+    if (supportsImageResize(category, format) && Number(maxSize) > 0) {
+      parts.push(`≤${maxSize}px`);
+    }
+    return `→ ${parts.join(' · ')}`;
+  }
+
+  function formatMetaLine(infoObj) {
+    if (infoObj.metaSummary) return infoObj.metaSummary;
+    const metaParts = [];
+    if (infoObj.width && infoObj.height) metaParts.push(`${infoObj.width}×${infoObj.height}`);
+    if (infoObj.duration) metaParts.push(formatDuration(infoObj.duration));
+    const codecs = [infoObj.vcodec, infoObj.acodec].filter(Boolean).join(' / ');
+    if (codecs) metaParts.push(codecs);
+    return metaParts.join(' · ') || 'Media file';
+  }
+
+  function renderTierButtons(container, options, activeValue, onSelect) {
+    container.replaceChildren(...options.map((opt) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tier-btn';
+      btn.dataset.value = String(opt.value);
+      btn.setAttribute('role', 'radio');
+      const isActive = String(opt.value) === String(activeValue);
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-checked', String(isActive));
+      btn.textContent = opt.label;
+      btn.addEventListener('click', () => onSelect(opt));
+      return btn;
+    }));
   }
 
   function setConvertMessage(text, isError = false) {
@@ -685,6 +789,19 @@ api.on('job:failed', ({ id, message }) => {
     if (!convertRecent) return;
     convertRecent.status = status;
     renderRecent();
+  }
+
+  function pushRecentItem(item) {
+    recentItems = [item, ...recentItems].slice(0, 3);
+    renderRecent();
+  }
+
+  function setButtonWorkingState(btn, labelEl, { working = false, indeterminate = false, progress = 0, label = '' }) {
+    if (label) labelEl.textContent = label;
+    btn.disabled = working;
+    btn.classList.toggle('is-working', working);
+    btn.classList.toggle('is-indeterminate', working && indeterminate);
+    btn.style.setProperty('--progress', `${working && !indeterminate ? Math.max(0, Math.min(100, progress)) : 0}%`);
   }
 
   function setConvertProgress(percent) {
@@ -705,10 +822,7 @@ api.on('job:failed', ({ id, message }) => {
   }
 
   function resetConvertButton(label = defaultConvertLabel()) {
-    els.convertStartLabel.textContent = label;
-    els.convertStart.disabled = false;
-    els.convertStart.classList.remove('is-working', 'is-indeterminate');
-    setConvertProgress(0);
+    setButtonWorkingState(els.convertStart, els.convertStartLabel, { working: false, label });
     els.convertCancel.hidden = true;
   }
 
@@ -727,72 +841,59 @@ api.on('job:failed', ({ id, message }) => {
 
   function updateConvertSpec() {
     if (!fileInfo) return;
-    const spec = currentFormatSpec();
-    const fmt = spec.label;
-    const tierObj = spec.tiers.find((t) => t.value === convertQuality);
-    const tierLabel = tierObj?.label || '';
-    els.convertSpec.textContent = tierLabel ? `→ ${fmt} · ${tierLabel}` : `→ ${fmt}`;
+    els.convertSpec.textContent = formatTargetSummary(convertCategory, convertFormat, convertQuality, convertMaxSize);
     if (!convertJobId) {
       els.convertStartLabel.textContent = defaultConvertLabel();
     }
     setConvertPipelineState(fileInfo.ext, convertCategory);
   }
 
+  function renderConvertResize() {
+    const show = supportsImageResize(convertCategory, convertFormat);
+    els.convertResizeRow.hidden = !show;
+    if (!show) return;
+    renderTierButtons(els.convertResize, IMAGE_RESIZE_TIERS, String(convertMaxSize), (opt) => {
+      const next = Number(opt.value) || 0;
+      if (convertMaxSize === next) return;
+      convertMaxSize = next;
+      stopConvertJob();
+      renderConvertResize();
+      updateConvertSpec();
+    });
+  }
+
   function renderConvertQuality() {
-    const spec = currentFormatSpec();
+    const spec = formatSpecFor(convertCategory, convertFormat, fileInfo?.ext);
     const tiers = spec.tiers || [];
     if (!tiers.some((t) => t.value === convertQuality)) {
       convertQuality = spec.def || tiers[0]?.value || '';
     }
     els.convertQualityLabel.textContent = spec.tierLabel || 'Quality';
-    els.convertQuality.replaceChildren(...tiers.map((t) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'tier-btn';
-      btn.dataset.value = t.value;
-      btn.setAttribute('role', 'radio');
-      const isActive = t.value === convertQuality;
-      btn.classList.toggle('active', isActive);
-      btn.setAttribute('aria-checked', String(isActive));
-      btn.textContent = t.label;
-      btn.addEventListener('click', () => {
-        if (convertQuality === t.value) return;
-        convertQuality = t.value;
-        stopConvertJob();
-        renderConvertQuality();
-        updateConvertSpec();
-      });
-      return btn;
-    }));
+    renderTierButtons(els.convertQuality, tiers, convertQuality, (t) => {
+      if (convertQuality === t.value) return;
+      convertQuality = t.value;
+      stopConvertJob();
+      renderConvertQuality();
+      updateConvertSpec();
+    });
   }
 
   function renderConvertFormats() {
-    const list = availableFormats();
+    const list = availableFormatsFor(convertCategory, fileInfo?.ext);
     if (!list.some((f) => f.value === convertFormat)) {
       convertFormat = list[0].value;
       convertQuality = list[0].def;
     }
-    els.convertFormats.replaceChildren(...list.map((f) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'tier-btn';
-      btn.dataset.value = f.value;
-      btn.setAttribute('role', 'radio');
-      const isActive = f.value === convertFormat;
-      btn.classList.toggle('active', isActive);
-      btn.setAttribute('aria-checked', String(isActive));
-      btn.textContent = f.label;
-      btn.addEventListener('click', () => {
-        if (convertFormat === f.value) return;
-        convertFormat = f.value;
-        convertQuality = f.def;
-        stopConvertJob();
-        renderConvertFormats();
-        renderConvertQuality();
-        updateConvertSpec();
-      });
-      return btn;
-    }));
+    renderTierButtons(els.convertFormats, list, convertFormat, (f) => {
+      if (convertFormat === f.value) return;
+      convertFormat = f.value;
+      convertQuality = f.def;
+      stopConvertJob();
+      renderConvertFormats();
+      renderConvertQuality();
+      renderConvertResize();
+      updateConvertSpec();
+    });
   }
 
   function syncCategoryRadios() {
@@ -817,55 +918,44 @@ api.on('job:failed', ({ id, message }) => {
     audioInput.checked = convertCategory === 'audio';
   }
 
-  function pickDefaultFormat(category, srcExt) {
-    const e = (srcExt || '').toLowerCase();
-    if (category === 'video') return 'mp4';
-    if (category === 'audio') return e === 'mp3' ? 'wav' : 'mp3';
-    if (category === 'image') return e === 'png' ? 'webp' : 'png';
-    if (category === 'document') return e === 'pdf' ? 'docx' : 'pdf';
-    if (category === 'data') {
-      if (e === 'xlsx') return 'csv';
-      if (e === 'csv' || e === 'tsv') return 'xlsx';
-      if (e === 'json') return 'yaml';
-      return 'json';
-    }
-    return CONVERT_SPECS[category][0].value;
-  }
-
   function loadProbedFile(infoObj) {
     stopConvertJob();
+    stopBatchJobs();
+    batchItems = [];
+    els.convertBatchCard.hidden = true;
+
     fileInfo = infoObj;
     els.convertBody.classList.add('has-result');
     els.convertDropzone.hidden = true;
     els.convertCard.hidden = false;
-    setConvertMessage('');
 
     const family = infoObj.family || 'media';
     convertCategory = infoObj.kind || (infoObj.hasVideo ? 'video' : 'audio');
+    convertMaxSize = 0;
 
-    if (els.convertBadge) els.convertBadge.dataset.family = family;
+    if (els.convertBadge) {
+      els.convertBadge.dataset.family = family;
+      const hasThumb = Boolean(infoObj.previewUrl);
+      els.convertBadge.classList.toggle('has-thumb', hasThumb);
+      if (els.convertThumb) {
+        els.convertThumb.hidden = !hasThumb;
+        if (hasThumb) els.convertThumb.src = infoObj.previewUrl;
+        else els.convertThumb.removeAttribute('src');
+      }
+    }
     els.convertExt.textContent = infoObj.ext.slice(0, 5);
     els.convertKindLabel.textContent = KIND_LABELS[convertCategory] || 'Local file';
     els.convertName.textContent = infoObj.name;
-
-    if (infoObj.metaSummary) {
-      els.convertMeta.textContent = infoObj.metaSummary;
-    } else {
-      const metaParts = [];
-      if (infoObj.width && infoObj.height) metaParts.push(`${infoObj.width}×${infoObj.height}`);
-      if (infoObj.duration) metaParts.push(formatDuration(infoObj.duration));
-      const codecs = [infoObj.vcodec, infoObj.acodec].filter(Boolean).join(' / ');
-      if (codecs) metaParts.push(codecs);
-      els.convertMeta.textContent = metaParts.join(' · ') || 'Media file';
-    }
+    els.convertMeta.textContent = formatMetaLine(infoObj);
     els.convertSize.textContent = formatBytes(infoObj.size);
 
     convertFormat = pickDefaultFormat(convertCategory, infoObj.ext);
-    convertQuality = currentFormatSpec().def;
+    convertQuality = formatSpecFor(convertCategory, convertFormat, infoObj.ext).def;
 
     syncCategoryRadios();
     renderConvertFormats();
     renderConvertQuality();
+    renderConvertResize();
     updateConvertSpec();
 
     convertRecent = {
@@ -874,16 +964,593 @@ api.on('job:failed', ({ id, message }) => {
       meta: infoObj.duration ? '' : infoObj.ext,
       status: 'Ready',
     };
-    recentItems = [convertRecent, ...recentItems].slice(0, 3);
-    renderRecent();
+    pushRecentItem(convertRecent);
     setWindowStatus('ready', 'Ready to convert', 'converter');
+  }
+
+  /* ---- Batch Queue Helpers ---- */
+  function createBatchItem(probe, overrideTarget = null) {
+    const family = probe.family || 'media';
+    const initialCat = overrideTarget?.category || probe.kind || (probe.hasVideo ? 'video' : 'audio');
+    const resolvedCat = (family === 'media' && initialCat === 'video' && !probe.hasVideo) ? 'audio'
+      : (family === 'media' && initialCat === 'audio' && !probe.hasAudio) ? 'video'
+        : initialCat;
+    const fmt = overrideTarget?.format || pickDefaultFormat(resolvedCat, probe.ext);
+    const spec = formatSpecFor(resolvedCat, fmt, probe.ext);
+    const quality = (overrideTarget?.quality && spec.tiers.some((t) => t.value === overrideTarget.quality))
+      ? overrideTarget.quality
+      : spec.def;
+    const maxSize = family === 'image' ? Number(overrideTarget?.maxSize || 0) : 0;
+
+    return {
+      uid: `b-${++batchUidSeq}`,
+      probe,
+      family,
+      category: resolvedCat,
+      format: spec.value,
+      quality,
+      maxSize,
+      status: 'pending', // pending | running | done | failed | cancelled
+      jobId: null,
+      savedId: null,
+      percent: null,
+      phase: '',
+      outputName: '',
+      outputSize: 0,
+      error: '',
+    };
+  }
+
+  function batchFamilies() {
+    const order = ['image', 'document', 'data', 'media'];
+    const present = new Set(batchItems.map((it) => it.family));
+    return order.filter((f) => present.has(f));
+  }
+
+  function ensureBatchTarget(family) {
+    if (batchTargets[family]) return batchTargets[family];
+    const sample = batchItems.find((it) => it.family === family);
+    const cat = sample?.category || (family === 'media' ? 'video' : family);
+    const fmt = sample?.format || pickDefaultFormat(cat, sample?.probe?.ext || '');
+    const spec = formatSpecFor(cat, fmt, sample?.probe?.ext || '');
+    batchTargets[family] = {
+      category: cat,
+      format: spec.value,
+      quality: sample?.quality || spec.def,
+      maxSize: sample?.maxSize || 0,
+    };
+    return batchTargets[family];
+  }
+
+  function applyTargetToPendingBatchItems(family) {
+    const tgt = batchTargets[family];
+    if (!tgt) return;
+    for (const item of batchItems) {
+      if (item.family !== family || item.status === 'running' || item.status === 'done') continue;
+      let cat = tgt.category;
+      if (family === 'media') {
+        if (cat === 'video' && !item.probe.hasVideo) cat = 'audio';
+        if (cat === 'audio' && !item.probe.hasAudio) cat = 'video';
+      }
+      const spec = formatSpecFor(cat, tgt.format, item.probe.ext);
+      item.category = cat;
+      item.format = spec.value;
+      item.quality = spec.tiers.some((t) => t.value === tgt.quality) ? tgt.quality : spec.def;
+      item.maxSize = family === 'image' ? Number(tgt.maxSize || 0) : 0;
+    }
+  }
+
+  function renderBatchHeader() {
+    const totalBytes = batchItems.reduce((s, it) => s + (it.probe.size || 0), 0);
+    const doneCount = batchItems.filter((it) => it.status === 'done').length;
+    const failedCount = batchItems.filter((it) => it.status === 'failed').length;
+    const pendingCount = batchItems.filter((it) => it.status === 'pending' || it.status === 'cancelled').length;
+
+    els.batchTitle.textContent = `${batchItems.length} files in queue · ${formatBytes(totalBytes)}`;
+    const parts = [];
+    if (doneCount) parts.push(`${doneCount} saved`);
+    if (failedCount) parts.push(`${failedCount} failed`);
+    if (pendingCount && !batchRunning) parts.push(`${pendingCount} ready`);
+    els.batchSummary.textContent = parts.join(' · ') || 'Configure target format below';
+  }
+
+  function batchBadgeText(item) {
+    if (item.status === 'done') return 'Saved';
+    if (item.status === 'failed') return 'Failed';
+    if (item.status === 'cancelled') return 'Stopped';
+    if (item.status === 'running') {
+      return typeof item.percent === 'number'
+        ? `${Math.round(item.percent)}%`
+        : formatConvertLabels(item.phase, null, null, item.format).badge;
+    }
+    return 'Ready';
+  }
+
+  function updateBatchRowDom(item) {
+    const li = els.batchList.querySelector(`[data-uid="${item.uid}"]`);
+    if (!li) return;
+    li.dataset.status = item.status;
+
+    const sub = li.querySelector('.batch-item-sub');
+    if (sub) {
+      if (item.status === 'done') {
+        sub.textContent = `${item.outputName} (${formatBytes(item.outputSize)})`;
+      } else if (item.status === 'failed') {
+        sub.textContent = item.error || 'Conversion failed';
+      } else {
+        const targetText = formatTargetSummary(item.category, item.format, item.quality, item.maxSize);
+        sub.textContent = `${formatBytes(item.probe.size)} ${targetText}`;
+      }
+    }
+
+    const prog = li.querySelector('progress.batch-progress');
+    if (prog) {
+      prog.hidden = item.status !== 'running';
+      if (item.status === 'running') {
+        if (typeof item.percent === 'number' && Number.isFinite(item.percent)) {
+          prog.value = Math.max(0, Math.min(100, item.percent));
+        } else {
+          prog.removeAttribute('value');
+        }
+      }
+    }
+
+    const badge = li.querySelector('.batch-status-badge');
+    if (badge) {
+      badge.dataset.state = item.status;
+      badge.textContent = batchBadgeText(item);
+    }
+
+    const removeBtn = li.querySelector('.batch-remove-btn');
+    const openBtn = li.querySelector('.batch-open-btn');
+    const folderBtn = li.querySelector('.batch-folder-btn');
+    if (removeBtn) removeBtn.hidden = item.status === 'running' || item.status === 'done';
+    if (openBtn) openBtn.hidden = item.status !== 'done';
+    if (folderBtn) folderBtn.hidden = item.status !== 'done';
+  }
+
+  function renderBatchList() {
+    els.batchList.replaceChildren(...batchItems.map((item) => {
+      const li = document.createElement('li');
+      li.className = 'batch-item';
+      li.dataset.uid = item.uid;
+      li.dataset.status = item.status;
+
+      const badge = document.createElement('div');
+      badge.className = 'batch-badge';
+      badge.dataset.family = item.family;
+      if (item.probe.previewUrl) {
+        const img = document.createElement('img');
+        img.className = 'batch-thumb';
+        img.src = item.probe.previewUrl;
+        img.alt = '';
+        badge.append(img);
+      } else {
+        badge.textContent = item.probe.ext.slice(0, 4);
+      }
+
+      const meta = document.createElement('div');
+      meta.className = 'batch-item-meta';
+      const nameEl = document.createElement('p');
+      nameEl.className = 'batch-item-name';
+      nameEl.textContent = item.probe.name;
+      const subEl = document.createElement('p');
+      subEl.className = 'batch-item-sub';
+      meta.append(nameEl, subEl);
+
+      const right = document.createElement('div');
+      right.className = 'batch-item-right';
+
+      const prog = document.createElement('progress');
+      prog.className = 'batch-progress';
+      prog.max = 100;
+      prog.setAttribute('aria-label', `Progress for ${item.probe.name}`);
+      prog.hidden = item.status !== 'running';
+
+      const statusBadge = document.createElement('span');
+      statusBadge.className = 'batch-status-badge';
+      statusBadge.dataset.state = item.status;
+
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'batch-icon-btn batch-remove-btn';
+      removeBtn.setAttribute('aria-label', `Remove ${item.probe.name}`);
+      removeBtn.title = 'Remove from queue';
+      removeBtn.textContent = '×';
+      removeBtn.addEventListener('click', () => removeBatchItem(item.uid));
+
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'batch-icon-btn batch-open-btn';
+      openBtn.setAttribute('aria-label', `Open ${item.probe.name}`);
+      openBtn.title = 'Open converted file';
+      openBtn.textContent = '▶';
+      openBtn.hidden = true;
+      openBtn.addEventListener('click', () => item.savedId && api.openFile(item.savedId));
+
+      const folderBtn = document.createElement('button');
+      folderBtn.type = 'button';
+      folderBtn.className = 'batch-icon-btn batch-folder-btn';
+      folderBtn.setAttribute('aria-label', `Show ${item.probe.name} in folder`);
+      folderBtn.title = 'Show in folder';
+      folderBtn.textContent = '↗';
+      folderBtn.hidden = true;
+      folderBtn.addEventListener('click', () => item.savedId && api.openFolder(item.savedId));
+
+      right.append(prog, statusBadge, openBtn, folderBtn, removeBtn);
+      li.append(badge, meta, right);
+      return li;
+    }));
+    for (const item of batchItems) updateBatchRowDom(item);
+  }
+
+  function renderBatchControls() {
+    const families = batchFamilies();
+    if (!families.length) return;
+    if (!families.includes(batchActiveFamily)) batchActiveFamily = families[0];
+
+    // Family switcher when queue holds mixed file types
+    const showFamilyRow = families.length > 1;
+    els.batchFamilyRow.hidden = !showFamilyRow;
+    if (showFamilyRow) {
+      const counts = {};
+      for (const it of batchItems) counts[it.family] = (counts[it.family] || 0) + 1;
+      const tabOpts = families.map((f) => ({ value: f, label: `${FAMILY_TAB_LABELS[f]} (${counts[f]})` }));
+      renderTierButtons(els.batchFamilyTabs, tabOpts, batchActiveFamily, (opt) => {
+        if (batchActiveFamily === opt.value) return;
+        batchActiveFamily = opt.value;
+        renderBatchControls();
+      });
+    }
+
+    const tgt = ensureBatchTarget(batchActiveFamily);
+
+    // Media Video/Audio toggle when editing media batch targets
+    const isMedia = batchActiveFamily === 'media';
+    els.batchCategoryGroup.hidden = !isMedia;
+    if (isMedia) {
+      const vIn = els.batchCatVideoLabel.querySelector('input');
+      const aIn = els.batchCatAudioLabel.querySelector('input');
+      const mediaItems = batchItems.filter((it) => it.family === 'media');
+      const allowVideo = mediaItems.some((it) => it.probe.hasVideo);
+      const allowAudio = mediaItems.some((it) => it.probe.hasAudio);
+      vIn.disabled = !allowVideo;
+      aIn.disabled = !allowAudio;
+      els.batchCatVideoLabel.classList.toggle('is-disabled', !allowVideo);
+      els.batchCatAudioLabel.classList.toggle('is-disabled', !allowAudio);
+      if (tgt.category === 'video' && !allowVideo) tgt.category = 'audio';
+      if (tgt.category === 'audio' && !allowAudio) tgt.category = 'video';
+      vIn.checked = tgt.category === 'video';
+      aIn.checked = tgt.category === 'audio';
+    }
+
+    // Format list (hide PDF->PDF if every doc item in queue is PDF)
+    const docsAllPdf = batchActiveFamily === 'document'
+      && batchItems.filter((it) => it.family === 'document').every((it) => it.probe.ext.toLowerCase() === 'pdf');
+    const fmtList = availableFormatsFor(tgt.category, docsAllPdf ? 'pdf' : '');
+    if (!fmtList.some((f) => f.value === tgt.format)) {
+      tgt.format = fmtList[0].value;
+      tgt.quality = fmtList[0].def;
+    }
+    renderTierButtons(els.batchFormats, fmtList, tgt.format, (f) => {
+      if (tgt.format === f.value) return;
+      tgt.format = f.value;
+      tgt.quality = f.def;
+      applyTargetToPendingBatchItems(batchActiveFamily);
+      renderBatchControls();
+      for (const it of batchItems) updateBatchRowDom(it);
+      updateBatchActionState();
+    });
+
+    const spec = formatSpecFor(tgt.category, tgt.format, docsAllPdf ? 'pdf' : '');
+    const tiers = spec.tiers || [];
+    if (!tiers.some((t) => t.value === tgt.quality)) tgt.quality = spec.def;
+    els.batchQualityLabel.textContent = spec.tierLabel || 'Quality';
+    renderTierButtons(els.batchQuality, tiers, tgt.quality, (t) => {
+      if (tgt.quality === t.value) return;
+      tgt.quality = t.value;
+      applyTargetToPendingBatchItems(batchActiveFamily);
+      renderBatchControls();
+      for (const it of batchItems) updateBatchRowDom(it);
+    });
+
+    const showResize = supportsImageResize(tgt.category, tgt.format);
+    els.batchResizeRow.hidden = !showResize;
+    if (showResize) {
+      renderTierButtons(els.batchResize, IMAGE_RESIZE_TIERS, String(tgt.maxSize || 0), (opt) => {
+        const next = Number(opt.value) || 0;
+        if (tgt.maxSize === next) return;
+        tgt.maxSize = next;
+        applyTargetToPendingBatchItems(batchActiveFamily);
+        renderBatchControls();
+        for (const it of batchItems) updateBatchRowDom(it);
+      });
+    }
+
+    const activeSample = batchItems.find((it) => it.family === batchActiveFamily);
+    setConvertPipelineState(`${batchItems.length} files`, tgt.category || activeSample?.category || null);
+  }
+
+  function updateBatchActionState() {
+    const actionable = batchItems.filter((it) => it.status === 'pending' || it.status === 'cancelled');
+    const failed = batchItems.filter((it) => it.status === 'failed');
+    const done = batchItems.filter((it) => it.status === 'done');
+
+    els.batchCancel.hidden = !batchRunning;
+    els.batchAfter.hidden = done.length === 0 && failed.length === 0;
+    els.batchOpenDir.hidden = done.length === 0;
+    els.batchRetry.hidden = failed.length === 0 || batchRunning;
+
+    if (batchRunning) {
+      const total = batchItems.length;
+      const finished = done.length + failed.length;
+      const activeItems = batchItems.filter((it) => it.status === 'running');
+      const allDeterminate = activeItems.length > 0 && activeItems.every((it) => typeof it.percent === 'number');
+      if (allDeterminate) {
+        const sumPct = done.length * 100 + failed.length * 100 + activeItems.reduce((s, it) => s + it.percent, 0);
+        const pct = Math.round(sumPct / Math.max(1, total));
+        setButtonWorkingState(els.batchStart, els.batchStartLabel, {
+          working: true,
+          indeterminate: false,
+          progress: pct,
+          label: `Converting ${Math.min(total, finished + 1)}/${total} · ${pct}%`,
+        });
+        setWindowStatus('working', `Converting ${finished}/${total} · ${pct}%`, 'converter');
+      } else {
+        setButtonWorkingState(els.batchStart, els.batchStartLabel, {
+          working: true,
+          indeterminate: true,
+          label: `Converting ${Math.min(total, finished + 1)} of ${total}...`,
+        });
+        setWindowStatus('working', `Converting ${Math.min(total, finished + 1)} of ${total}...`, 'converter');
+      }
+      return;
+    }
+
+    const label = actionable.length > 0
+      ? `Convert ${actionable.length} ${actionable.length === 1 ? 'file' : 'files'}`
+      : `Convert ${batchItems.length} files`;
+    setButtonWorkingState(els.batchStart, els.batchStartLabel, { working: false, label });
+    els.batchStart.disabled = actionable.length === 0;
+  }
+
+  function loadBatchProbes(probes, append = false) {
+    stopConvertJob();
+    if (!append) stopBatchJobs();
+    fileInfo = null;
+    convertRecent = null;
+    els.convertCard.hidden = true;
+    els.convertDropzone.hidden = true;
+    els.convertBatchCard.hidden = false;
+    els.convertBody.classList.add('has-result');
+
+    const baseList = append ? [...batchItems] : [];
+    const existingPaths = new Set(baseList.map((it) => it.probe.path));
+    if (!append) batchTargets = {};
+
+    for (const probe of probes) {
+      if (existingPaths.has(probe.path)) continue;
+      existingPaths.add(probe.path);
+      const tgt = batchTargets[probe.family || 'media'] || null;
+      baseList.push(createBatchItem(probe, tgt));
+    }
+    batchItems = baseList;
+
+    // Seed batchTargets from the first item of each family if newly added
+    for (const f of batchFamilies()) ensureBatchTarget(f);
+
+    renderBatchHeader();
+    renderBatchList();
+    renderBatchControls();
+    updateBatchActionState();
+    setWindowStatus('ready', `${batchItems.length} files ready`, 'converter');
+  }
+
+  function removeBatchItem(uid) {
+    const idx = batchItems.findIndex((it) => it.uid === uid);
+    if (idx === -1 || batchItems[idx].status === 'running') return;
+    batchItems.splice(idx, 1);
+
+    if (batchItems.length === 0) {
+      clearFile();
+      return;
+    }
+    if (batchItems.length === 1 && !batchRunning && batchItems[0].status === 'pending') {
+      loadProbedFile(batchItems[0].probe);
+      return;
+    }
+    renderBatchHeader();
+    renderBatchList();
+    renderBatchControls();
+    updateBatchActionState();
+  }
+
+  function stopBatchJobs() {
+    batchRunning = false;
+    setConvertPipelineConverting(false);
+    for (const [jid, item] of [...batchJobsById.entries()]) {
+      api.cancelConvert(jid);
+      batchJobsById.delete(jid);
+      item.jobId = null;
+      item.percent = null;
+      item.status = 'cancelled';
+      updateBatchRowDom(item);
+    }
+    for (const item of batchItems) {
+      if (item.status === 'cancelled') {
+        item.status = 'pending';
+        updateBatchRowDom(item);
+      }
+    }
+    if (batchItems.length) {
+      renderBatchHeader();
+      updateBatchActionState();
+      setWindowStatus('ready', 'Cancelled', 'converter');
+    }
+  }
+
+  function finishBatchRunIfDone() {
+    if (!batchRunning) return;
+    const anyActive = batchItems.some((it) => it.status === 'running' || it.status === 'pending');
+    if (anyActive) return;
+
+    batchRunning = false;
+    setConvertPipelineConverting(false);
+    const done = batchItems.filter((it) => it.status === 'done');
+    const failed = batchItems.filter((it) => it.status === 'failed');
+    const totalOut = done.reduce((s, it) => s + (it.outputSize || 0), 0);
+
+    renderBatchHeader();
+    updateBatchActionState();
+
+    if (failed.length === 0 && done.length > 0) {
+      setWindowStatus('saved', `Saved ${done.length} files`, 'converter');
+      setConvertMessage(`Saved ${done.length} files (${formatBytes(totalOut)})`);
+    } else if (done.length > 0) {
+      setWindowStatus('saved', `${done.length} saved · ${failed.length} failed`, 'converter');
+      setConvertMessage(`Saved ${done.length} files (${formatBytes(totalOut)}), ${failed.length} failed`, true);
+    } else {
+      setWindowStatus('error', 'Batch failed', 'converter');
+      setConvertMessage('All queued conversions failed.', true);
+    }
+  }
+
+  async function pumpBatch() {
+    if (!batchRunning) return;
+    while (batchRunning) {
+      const activeCount = batchItems.filter((it) => it.status === 'running').length;
+      if (activeCount >= BATCH_CONCURRENCY) break;
+      const next = batchItems.find((it) => it.status === 'pending');
+      if (!next) break;
+
+      next.status = 'running';
+      next.percent = null;
+      next.phase = 'preparing';
+      next.error = '';
+      updateBatchRowDom(next);
+      renderBatchHeader();
+      updateBatchActionState();
+
+      try {
+        const jid = await api.startConvert({
+          filePath: next.probe.path,
+          category: next.category,
+          format: next.format,
+          quality: next.quality,
+          maxSize: next.maxSize,
+        });
+        if (!batchRunning || next.status !== 'running') {
+          api.cancelConvert(jid);
+          break;
+        }
+        next.jobId = jid;
+        batchJobsById.set(jid, next);
+      } catch (err) {
+        const msg = errorText(err);
+        const hasOtherBatchRunning = batchItems.some((it) => it !== next && it.status === 'running');
+        if (/already running/i.test(msg) && hasOtherBatchRunning) {
+          next.status = 'pending';
+          updateBatchRowDom(next);
+          renderBatchHeader();
+          updateBatchActionState();
+          break;
+        }
+        next.status = 'failed';
+        next.error = msg;
+        updateBatchRowDom(next);
+        renderBatchHeader();
+        updateBatchActionState();
+      }
+    }
+    finishBatchRunIfDone();
+  }
+
+  function startBatch() {
+    if (batchRunning || !batchItems.length) return;
+    for (const item of batchItems) {
+      if (item.status === 'cancelled') item.status = 'pending';
+    }
+    const hasPending = batchItems.some((it) => it.status === 'pending');
+    if (!hasPending) return;
+
+    setConvertMessage('');
+    batchRunning = true;
+    setConvertPipelineConverting(true);
+    updateBatchActionState();
+    pumpBatch();
+  }
+
+  function retryFailedBatch() {
+    if (batchRunning) return;
+    for (const item of batchItems) {
+      if (item.status === 'failed' || item.status === 'cancelled') {
+        item.status = 'pending';
+        item.error = '';
+        item.percent = null;
+        updateBatchRowDom(item);
+      }
+    }
+    startBatch();
+  }
+
+  function handleProbedSelection(items, skipped = [], { append = false } = {}) {
+    if (skipped.length > 0) {
+      const names = skipped.slice(0, 2).map((s) => s.name).join(', ');
+      const suffix = skipped.length > 2 ? ` +${skipped.length - 2} more` : '';
+      setConvertMessage(`Skipped ${skipped.length} unsupported ${skipped.length === 1 ? 'item' : 'items'} (${names}${suffix})`, items.length === 0);
+    } else {
+      setConvertMessage('');
+    }
+
+    if (!items.length) {
+      if (!fileInfo && !batchItems.length) setWindowStatus('idle', 'converter', 'converter');
+      else if (fileInfo) setWindowStatus('ready', 'Ready to convert', 'converter');
+      else setWindowStatus('ready', `${batchItems.length} files ready`, 'converter');
+      return;
+    }
+
+    if (append) {
+      if (batchItems.length > 0) {
+        loadBatchProbes(items, true);
+        return;
+      }
+      if (fileInfo && !convertJobId) {
+        const carried = createBatchItem(fileInfo, {
+          category: convertCategory,
+          format: convertFormat,
+          quality: convertQuality,
+          maxSize: convertMaxSize,
+        });
+        batchItems = [carried];
+        batchTargets = {
+          [fileInfo.family || 'media']: {
+            category: convertCategory,
+            format: convertFormat,
+            quality: convertQuality,
+            maxSize: convertMaxSize,
+          },
+        };
+        loadBatchProbes(items, true);
+        return;
+      }
+    }
+
+    if (items.length === 1) {
+      loadProbedFile(items[0]);
+    } else {
+      loadBatchProbes(items, false);
+    }
   }
 
   function clearFile() {
     stopConvertJob();
+    stopBatchJobs();
     fileInfo = null;
     convertRecent = null;
+    batchItems = [];
+    batchTargets = {};
     els.convertCard.hidden = true;
+    els.convertBatchCard.hidden = true;
     els.convertDropzone.hidden = false;
     els.convertBody.classList.remove('has-result');
     setConvertMessage('');
@@ -891,29 +1558,43 @@ api.on('job:failed', ({ id, message }) => {
     setWindowStatus('idle', 'converter', 'converter');
   }
 
-  async function chooseFile() {
+  async function chooseFiles(append = false) {
     setConvertMessage('');
-    setWindowStatus('working', 'Reading file...', 'converter');
+    setWindowStatus('working', 'Reading files...', 'converter');
     try {
-      const probed = await api.chooseConvertFile();
-      if (!probed) {
-        if (!fileInfo) setWindowStatus('idle', 'converter', 'converter');
-        else setWindowStatus('ready', 'Ready to convert', 'converter');
+      let res;
+      if (api.chooseConvertFiles) {
+        res = await api.chooseConvertFiles();
+      } else {
+        const single = await api.chooseConvertFile();
+        res = single ? { items: [single], skipped: [] } : null;
+      }
+      if (!res) {
+        if (!fileInfo && !batchItems.length) setWindowStatus('idle', 'converter', 'converter');
+        else if (fileInfo) setWindowStatus('ready', 'Ready to convert', 'converter');
+        else setWindowStatus('ready', `${batchItems.length} files ready`, 'converter');
         return;
       }
-      loadProbedFile(probed);
+      const items = Array.isArray(res) ? res : (res.items || []);
+      const skipped = Array.isArray(res) ? [] : (res.skipped || []);
+      handleProbedSelection(items, skipped, { append });
     } catch (err) {
-      setWindowStatus('error', 'Could not read file', 'converter');
+      setWindowStatus('error', 'Could not read files', 'converter');
       setConvertMessage(errorText(err), true);
     }
   }
 
-  async function probeDroppedPath(filePath) {
+  async function probeDroppedPaths(filePaths, append = false) {
     setConvertMessage('');
-    setWindowStatus('working', 'Reading file...', 'converter');
+    setWindowStatus('working', filePaths.length > 1 ? `Reading ${filePaths.length} files...` : 'Reading file...', 'converter');
     try {
-      const probed = await api.probeFile(filePath);
-      loadProbedFile(probed);
+      if (api.probeFiles) {
+        const res = await api.probeFiles(filePaths);
+        handleProbedSelection(res.items || [], res.skipped || [], { append });
+      } else {
+        const probed = await api.probeFile(filePaths[0]);
+        handleProbedSelection([probed], [], { append });
+      }
     } catch (err) {
       setWindowStatus('error', 'Could not read file', 'converter');
       setConvertMessage(errorText(err), true);
@@ -928,10 +1609,11 @@ api.on('job:failed', ({ id, message }) => {
     setConvertMessage('');
     setConvertRecentStatus('Working');
     setWindowStatus('working', 'Preparing...', 'converter');
-    els.convertStartLabel.textContent = 'Preparing...';
-    els.convertStart.disabled = true;
-    els.convertStart.classList.add('is-working');
-    setConvertIndeterminate(true);
+    setButtonWorkingState(els.convertStart, els.convertStartLabel, {
+      working: true,
+      indeterminate: true,
+      label: 'Preparing...',
+    });
     setConvertPipelineConverting(true);
     els.convertCancel.hidden = false;
     try {
@@ -940,6 +1622,7 @@ api.on('job:failed', ({ id, message }) => {
         category: convertCategory,
         format: convertFormat,
         quality: convertQuality,
+        maxSize: supportsImageResize(convertCategory, convertFormat) ? convertMaxSize : 0,
       });
     } catch (err) {
       setConvertPipelineConverting(false);
@@ -952,20 +1635,21 @@ api.on('job:failed', ({ id, message }) => {
 
   selectConverterOutput = () => {
     els.appWindow.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    chooseFile();
+    chooseFiles(false);
   };
 
   els.convertPipelineInput?.addEventListener('click', () => {
     els.appWindow.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    chooseFile();
+    chooseFiles(false);
   });
 
   els.convertDropzone.addEventListener('click', (e) => {
     if (e.target.closest('button')) return;
-    chooseFile();
+    chooseFiles(false);
   });
-  els.convertChoose.addEventListener('click', chooseFile);
-  els.convertChange.addEventListener('click', chooseFile);
+  els.convertChoose.addEventListener('click', () => chooseFiles(false));
+  els.convertChange.addEventListener('click', () => chooseFiles(false));
+  els.convertAddMore?.addEventListener('click', () => chooseFiles(true));
   els.convertClear.addEventListener('click', clearFile);
 
   document.querySelectorAll('input[name="convert-kind"]').forEach((radio) => {
@@ -974,9 +1658,10 @@ api.on('job:failed', ({ id, message }) => {
       stopConvertJob();
       convertCategory = radio.value;
       convertFormat = pickDefaultFormat(convertCategory, fileInfo.ext);
-      convertQuality = currentFormatSpec().def;
+      convertQuality = formatSpecFor(convertCategory, convertFormat, fileInfo.ext).def;
       renderConvertFormats();
       renderConvertQuality();
+      renderConvertResize();
       updateConvertSpec();
     });
   });
@@ -990,15 +1675,40 @@ api.on('job:failed', ({ id, message }) => {
   els.convertOpenFile.addEventListener('click', () => convertSavedId && api.openFile(convertSavedId));
   els.convertOpenFolder.addEventListener('click', () => convertSavedId && api.openFolder(convertSavedId));
 
+  els.batchAdd?.addEventListener('click', () => chooseFiles(true));
+  els.batchClear?.addEventListener('click', clearFile);
+  els.batchStart?.addEventListener('click', startBatch);
+  els.batchCancel?.addEventListener('click', stopBatchJobs);
+  els.batchOpenDir?.addEventListener('click', () => api.openDownloadDir?.());
+  els.batchRetry?.addEventListener('click', retryFailedBatch);
+
+  document.querySelectorAll('input[name="batch-kind"]').forEach((radio) => {
+    radio.addEventListener('change', () => {
+      if (!batchItems.length) return;
+      const tgt = ensureBatchTarget('media');
+      tgt.category = radio.value;
+      tgt.format = pickDefaultFormat(tgt.category, '');
+      tgt.quality = formatSpecFor(tgt.category, tgt.format).def;
+      applyTargetToPendingBatchItems('media');
+      renderBatchControls();
+      for (const it of batchItems) updateBatchRowDom(it);
+      updateBatchActionState();
+    });
+  });
+
   /* Drag-and-drop support (safe in Electron 33 via webUtils.getPathForFile) */
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => e.preventDefault());
 
   let dragDepth = 0;
+  const setDragOver = (active) => {
+    els.convertDropzone.classList.toggle('is-dragover', active);
+    els.convertBody.classList.toggle('is-dragover', active);
+  };
   els.convertBody.addEventListener('dragenter', (e) => {
     e.preventDefault();
     dragDepth += 1;
-    els.convertDropzone.classList.add('is-dragover');
+    setDragOver(true);
   });
   els.convertBody.addEventListener('dragover', (e) => {
     e.preventDefault();
@@ -1006,20 +1716,24 @@ api.on('job:failed', ({ id, message }) => {
   });
   els.convertBody.addEventListener('dragleave', () => {
     dragDepth = Math.max(0, dragDepth - 1);
-    if (dragDepth === 0) els.convertDropzone.classList.remove('is-dragover');
+    if (dragDepth === 0) setDragOver(false);
   });
   els.convertBody.addEventListener('drop', (e) => {
     e.preventDefault();
     dragDepth = 0;
-    els.convertDropzone.classList.remove('is-dragover');
-    const file = e.dataTransfer?.files?.[0];
-    if (!file) return;
-    const droppedPath = api.getPathForFile ? api.getPathForFile(file) : file.path;
-    if (droppedPath) probeDroppedPath(droppedPath);
+    setDragOver(false);
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (!files.length) return;
+    const paths = files
+      .map((f) => (api.getPathForFile ? api.getPathForFile(f) : f.path))
+      .filter(Boolean);
+    if (paths.length) {
+      probeDroppedPaths(paths, batchItems.length > 0);
+    }
   });
 
-  function formatConvertLabels(phase, whole, speed) {
-    const fmt = convertFormat.toUpperCase();
+  function formatConvertLabels(phase, whole, speed, targetFmt = convertFormat) {
+    const fmt = String(targetFmt || convertFormat).toUpperCase();
     const speedSuffix = speed ? ` · ${speed}` : '';
     const hasPct = typeof whole === 'number';
     switch (phase) {
@@ -1063,6 +1777,19 @@ api.on('job:failed', ({ id, message }) => {
   }
 
   api.on('convert:progress', ({ id, percent, speed, phase }) => {
+    const batchItem = batchJobsById.get(id);
+    if (batchItem) {
+      batchItem.phase = phase || '';
+      if (typeof percent === 'number' && Number.isFinite(percent)) {
+        batchItem.percent = Math.max(batchItem.percent || 0, Math.min(100, percent));
+      } else {
+        batchItem.percent = null;
+      }
+      updateBatchRowDom(batchItem);
+      updateBatchActionState();
+      return;
+    }
+
     if (id !== convertJobId) return;
     if (typeof percent === 'number' && Number.isFinite(percent)) {
       setConvertIndeterminate(false);
@@ -1083,6 +1810,28 @@ api.on('job:failed', ({ id, message }) => {
   });
 
   api.on('convert:done', ({ id, name, size }) => {
+    const batchItem = batchJobsById.get(id);
+    if (batchItem) {
+      batchJobsById.delete(id);
+      batchItem.jobId = null;
+      batchItem.savedId = id;
+      batchItem.status = 'done';
+      batchItem.percent = 100;
+      batchItem.outputName = name;
+      batchItem.outputSize = size;
+      updateBatchRowDom(batchItem);
+      renderBatchHeader();
+      updateBatchActionState();
+      pushRecentItem({
+        title: batchItem.probe.name,
+        duration: batchItem.probe.duration || 0,
+        meta: batchItem.probe.duration ? '' : batchItem.probe.ext,
+        status: 'Saved',
+      });
+      pumpBatch();
+      return;
+    }
+
     if (id !== convertJobId) return;
     convertJobId = null;
     convertSavedId = id;
@@ -1095,6 +1844,25 @@ api.on('job:failed', ({ id, message }) => {
   });
 
   api.on('convert:failed', ({ id, message }) => {
+    const batchItem = batchJobsById.get(id);
+    if (batchItem) {
+      batchJobsById.delete(id);
+      batchItem.jobId = null;
+      batchItem.status = 'failed';
+      batchItem.error = message || 'Conversion failed';
+      updateBatchRowDom(batchItem);
+      renderBatchHeader();
+      updateBatchActionState();
+      pushRecentItem({
+        title: batchItem.probe.name,
+        duration: batchItem.probe.duration || 0,
+        meta: batchItem.probe.duration ? '' : batchItem.probe.ext,
+        status: 'Failed',
+      });
+      pumpBatch();
+      return;
+    }
+
     if (id !== convertJobId) return;
     convertJobId = null;
     setConvertPipelineConverting(false);

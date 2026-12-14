@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('mainframe', {
   readClipboard: () => ipcRenderer.invoke('clipboard:read'),
   getDownloadDir: () => ipcRenderer.invoke('settings:get-dir'),
   chooseDownloadDir: () => ipcRenderer.invoke('settings:choose-dir'),
+  openDownloadDir: () => ipcRenderer.invoke('settings:open-dir'),
   resolve: (url) => ipcRenderer.invoke('resolve', url),
   start: (opts) => ipcRenderer.invoke('job:start', opts),
   cancel: (id) => ipcRenderer.invoke('job:cancel', id),
@@ -20,7 +21,9 @@ contextBridge.exposeInMainWorld('mainframe', {
   openFolder: (id) => ipcRenderer.invoke('job:open-folder', id),
   getPathForFile: (file) => webUtils.getPathForFile(file),
   chooseConvertFile: () => ipcRenderer.invoke('convert:choose-file'),
+  chooseConvertFiles: () => ipcRenderer.invoke('convert:choose-files'),
   probeFile: (filePath) => ipcRenderer.invoke('convert:probe', filePath),
+  probeFiles: (filePaths) => ipcRenderer.invoke('convert:probe-many', filePaths),
   startConvert: (opts) => ipcRenderer.invoke('convert:start', opts),
   cancelConvert: (id) => ipcRenderer.invoke('convert:cancel', id),
   on(event, callback) {

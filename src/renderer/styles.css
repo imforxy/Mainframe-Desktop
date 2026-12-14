@@ -491,10 +491,14 @@ main {
   background: var(--surface);
 }
 
-.dropzone.is-dragover {
+.dropzone.is-dragover,
+.convert-body.is-dragover .convert-card {
   border-color: var(--accent);
-  background: var(--accent-soft);
   box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.dropzone.is-dragover {
+  background: var(--accent-soft);
 }
 
 .dropzone-icon {
@@ -566,13 +570,16 @@ main {
 
 .convert-card {
   margin-top: 0;
+  max-width: 580px;
 }
 
 .convert-head {
   align-items: center;
+  gap: 12px;
 }
 
 .file-badge {
+  position: relative;
   display: grid;
   place-items: center;
   width: 60px;
@@ -586,18 +593,268 @@ main {
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.04em;
+  overflow: hidden;
+}
+
+.file-badge.has-thumb {
+  width: 64px;
+  height: 52px;
+  background: var(--surface);
+  border-color: var(--line-strong);
+}
+
+.file-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.file-badge.has-thumb #convert-ext {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(10, 11, 16, 0.78);
+  color: #ffffff;
+  font-size: 9px;
+  line-height: 1.1;
+  letter-spacing: 0.03em;
+}
+
+.batch-card {
+  max-width: 580px;
+}
+
+.batch-head {
+  padding-bottom: 12px;
+}
+
+.batch-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 12px 12px;
+  max-height: 260px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.batch-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--chrome);
+  opacity: 1;
+  translate: 0 0;
+  transition: opacity 180ms ease, translate 180ms ease, border-color var(--ease);
+}
+
+@starting-style {
+  .batch-item {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+.batch-item[data-status="running"] {
+  border-color: var(--accent-ring);
+}
+
+.batch-badge {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-ring);
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  overflow: hidden;
+}
+
+.batch-badge[data-family="image"] {
+  background: light-dark(rgba(14, 165, 233, 0.12), rgba(56, 189, 248, 0.16));
+  border-color: light-dark(rgba(14, 165, 233, 0.28), rgba(56, 189, 248, 0.3));
+  color: light-dark(#0284c7, #38bdf8);
+}
+
+.batch-badge[data-family="document"] {
+  background: light-dark(rgba(245, 158, 11, 0.12), rgba(251, 191, 36, 0.16));
+  border-color: light-dark(rgba(245, 158, 11, 0.3), rgba(251, 191, 36, 0.32));
+  color: light-dark(#b45309, #fbbf24);
+}
+
+.batch-badge[data-family="data"] {
+  background: light-dark(rgba(34, 197, 94, 0.12), rgba(74, 222, 128, 0.16));
+  border-color: light-dark(rgba(34, 197, 94, 0.3), rgba(74, 222, 128, 0.32));
+  color: light-dark(#15803d, #4ade80);
+}
+
+.batch-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.batch-item-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.batch-item-name {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batch-item-sub {
+  margin: 1px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-item-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+progress.batch-progress {
+  appearance: none;
+  border: 0 solid;
+  width: 56px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--line-strong);
+  overflow: clip;
+  container-type: inline-size;
+  --progress-bar-indeterminate-size: 40%;
+  --progress-bar-indeterminate-animation-duration: 1.25s;
+}
+
+progress.batch-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+progress.batch-progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 999px;
+  transition: inline-size 160ms linear;
+  animation: var(--progress-bar-animation, revert-rule);
+}
+
+progress.batch-progress:indeterminate {
+  --progress-bar-animation: batch-progress-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear;
+}
+
+@keyframes batch-progress-indeterminate {
+  from, to {
+    inline-size: var(--progress-bar-indeterminate-size);
+    margin-right: auto;
+  }
+  from { translate: -100%; }
+  to { translate: 100cqi; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  progress.batch-progress {
+    --progress-bar-indeterminate-animation-duration: 10s;
+  }
+  .batch-item {
+    translate: none;
+    transition-duration: 90ms;
+  }
+  @starting-style {
+    .batch-item { translate: none; }
+  }
+}
+
+.batch-status-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-status-badge[data-state="running"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.batch-status-badge[data-state="done"] {
+  background: color-mix(in srgb, var(--green) 14%, transparent);
+  color: var(--green);
+}
+
+.batch-status-badge[data-state="failed"] {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+}
+
+.batch-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.batch-icon-btn:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+  background: var(--surface);
 }
 
 .convert-head-right {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
   flex-shrink: 0;
+}
+
+.convert-head-right .result-size {
+  text-align: right;
 }
 
 .convert-file-actions {
   display: inline-flex;
-  gap: 6px;
+  gap: 5px;
+}
+
+.convert-file-actions .inline-btn {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 11.5px;
 }
 
 .convert-format-row {
@@ -619,7 +876,7 @@ main {
 }
 
 .panel-message {
-  margin: 12px 0 0;
+  margin: 0 0 12px;
   min-height: 18px;
   font-size: 12.5px;
   color: var(--muted);

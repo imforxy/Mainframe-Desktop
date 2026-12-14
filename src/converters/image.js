@@ -81,17 +81,33 @@ async function probeImage(filePath, sizeBytes, ffmpegPath) {
   const baseName = path.basename(filePath, path.extname(filePath));
   const dataUrl = await toReadableDataUrl(filePath, ext, ffmpegPath);
 
-  const dims = await withCanvasWindow((win) => win.webContents.executeJavaScript(`(async () => {
+  const probe = await withCanvasWindow((win) => win.webContents.executeJavaScript(`(async () => {
     const img = new Image();
     await new Promise((resolve, reject) => {
       img.onload = resolve;
       img.onerror = () => reject(new Error('Could not decode that image file.'));
       img.src = ${JSON.stringify(dataUrl)};
     });
-    return {
-      width: img.naturalWidth || img.width || 0,
-      height: img.naturalHeight || img.height || 0,
-    };
+    const width = img.naturalWidth || img.width || 0;
+    const height = img.naturalHeight || img.height || 0;
+    let previewUrl = '';
+    try {
+      const thumbMax = 160;
+      const w = Math.max(1, width || thumbMax);
+      const h = Math.max(1, height || thumbMax);
+      const scale = Math.min(1, thumbMax / Math.max(w, h));
+      const tw = Math.max(1, Math.round(w * scale));
+      const th = Math.max(1, Math.round(h * scale));
+      const c = document.createElement('canvas');
+      c.width = tw;
+      c.height = th;
+      const ctx = c.getContext('2d');
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, tw, th);
+      previewUrl = c.toDataURL('image/webp', 0.84);
+    } catch {}
+    return { width, height, previewUrl };
   })()`));
 
   return {
@@ -105,13 +121,14 @@ async function probeImage(filePath, sizeBytes, ffmpegPath) {
     hasVideo: false,
     hasAudio: false,
     kind: 'image',
-    width: dims.width,
-    height: dims.height,
-    metaSummary: dims.width && dims.height ? `${dims.width}×${dims.height} px · ${ext.toUpperCase()}` : `${ext.toUpperCase()} image`,
+    width: probe.width,
+    height: probe.height,
+    previewUrl: probe.previewUrl || '',
+    metaSummary: probe.width && probe.height ? `${probe.width}×${probe.height} px · ${ext.toUpperCase()}` : `${ext.toUpperCase()} image`,
   };
 }
 
-async function convertImage({ inputPath, outputPath, format, quality, ffmpegPath, onProgress }) {
+async function convertImage({ inputPath, outputPath, format, quality, maxSize = 0, ffmpegPath, onProgress }) {
   const ext = path.extname(inputPath).replace(/^\./, '').toLowerCase();
   onProgress?.(null, 'decoding');
   const dataUrl = await toReadableDataUrl(inputPath, ext, ffmpegPath);
@@ -194,6 +211,7 @@ async function convertImage({ inputPath, outputPath, format, quality, ffmpegPath
   const fillWhite = format === 'jpg' || format === 'bmp';
 
   onProgress?.(null, needsFfmpegEncode ? 'rasterizing' : 'encoding');
+  const limit = Number(maxSize) || 0;
   const b64 = await withCanvasWindow((win) => win.webContents.executeJavaScript(`(async () => {
     const img = new Image();
     await new Promise((resolve, reject) => {
@@ -201,8 +219,12 @@ async function convertImage({ inputPath, outputPath, format, quality, ffmpegPath
       img.onerror = () => reject(new Error('Could not decode image.'));
       img.src = ${JSON.stringify(dataUrl)};
     });
-    const w = Math.max(1, img.naturalWidth || img.width || 512);
-    const h = Math.max(1, img.naturalHeight || img.height || 512);
+    const origW = Math.max(1, img.naturalWidth || img.width || 512);
+    const origH = Math.max(1, img.naturalHeight || img.height || 512);
+    const limit = ${limit};
+    const scale = limit > 0 && Math.max(origW, origH) > limit ? limit / Math.max(origW, origH) : 1;
+    const w = Math.max(1, Math.round(origW * scale));
+    const h = Math.max(1, Math.round(origH * scale));
     const c = document.createElement('canvas');
     c.width = w;
     c.height = h;

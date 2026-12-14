@@ -35,6 +35,7 @@ const JSON_TIERS = [
   { value: 'pretty', label: 'Pretty' },
   { value: 'compact', label: 'Compact' },
 ];
+const IMAGE_MAX_SIZES = [0, 1920, 1280, 800];
 
 const FORMATS_BY_CATEGORY = {
   video: {
@@ -103,6 +104,12 @@ function isValidQuality(category, format, quality) {
   const spec = getFormatSpec(category, format);
   if (!spec) return false;
   return spec.tiers.some((t) => t.value === quality);
+}
+
+function isValidImageMaxSize(maxSize) {
+  if (maxSize == null || maxSize === '') return true;
+  const num = Number(maxSize);
+  return Number.isInteger(num) && IMAGE_MAX_SIZES.includes(num);
 }
 
 function parseDuration(stderr) {
@@ -362,10 +369,12 @@ module.exports = {
   INPUT_EXTS,
   FORMATS_BY_CATEGORY,
   FORMATS,
+  IMAGE_MAX_SIZES,
   detectFileFamily,
   getFormatSpec,
   isValidFormat,
   isValidQuality,
+  isValidImageMaxSize,
   parseProbeStderr,
   buildFfmpegArgs,
   createConvertProgressTracker,
