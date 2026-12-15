@@ -2,15 +2,37 @@ const fs = require('node:fs');
 const path = require('node:path');
 const ResEdit = require('resedit');
 
+function assertPackagedBinary(binPath, minBytes, label) {
+  let stat;
+  try {
+    stat = fs.statSync(binPath);
+  } catch {
+    throw new Error(`Missing bundled ${label} in packaged output (${binPath}). Run "npm run fetch-binaries" first.`);
+  }
+  if (!stat.isFile() || stat.size < minBytes) {
+    throw new Error(`Bundled ${label} in packaged output looks invalid (${stat.size} bytes): ${binPath}`);
+  }
+}
+
 exports.default = async function afterPack(context) {
   if (context.electronPlatformName !== 'win32') return;
+
+  // Verify bundled runtime binaries exist inside packaged resources/bin
+  const packagedBinDir = path.join(context.appOutDir, 'resources', 'bin');
+  assertPackagedBinary(path.join(packagedBinDir, 'yt-dlp.exe'), 5 * 1024 * 1024, 'yt-dlp.exe');
+  assertPackagedBinary(path.join(packagedBinDir, 'ffmpeg.exe'), 20 * 1024 * 1024, 'ffmpeg.exe');
 
   const productName = context.packager.appInfo.productName;
   const version = context.packager.appInfo.version || '1.0.0';
   const exePath = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.exe`);
   const iconPath = path.resolve(context.packager.projectDir, 'build', 'icon.ico');
 
-  if (!fs.existsSync(exePath) || !fs.existsSync(iconPath)) return;
+  if (!fs.existsSync(exePath)) {
+    throw new Error(`Expected packaged executable not found: ${exePath}`);
+  }
+  if (!fs.existsSync(iconPath)) {
+    throw new Error(`App icon missing at ${iconPath}`);
+  }
 
   const data = fs.readFileSync(exePath);
   const exe = ResEdit.NtExecutable.from(data, { ignoreCert: true });
@@ -57,5 +79,5 @@ exports.default = async function afterPack(context) {
   const tmpPath = `${exePath}.tmp`;
   fs.writeFileSync(tmpPath, newBuf);
   fs.renameSync(tmpPath, exePath);
-  console.log(`  • embedded blue icon & metadata into ${path.basename(exePath)} via resedit`);
+  console.log(`  • verified bundled yt-dlp/ffmpeg & embedded blue icon into ${path.basename(exePath)}`);
 };

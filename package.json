@@ -1,7 +1,7 @@
 {
   "name": "mainframe",
   "version": "1.0.0",
-  "description": "Local video and audio downloader powered by yt-dlp and ffmpeg",
+  "description": "Local Windows media downloader and universal file converter powered by Electron, yt-dlp, and FFmpeg",
   "author": "FORXY",
   "homepage": "https://github.com/imforxy/Mainframe-Desktop#readme",
   "repository": {
@@ -14,15 +14,19 @@
   "main": "src/main.js",
   "private": true,
   "scripts": {
+    "postinstall": "node scripts/fetch-binaries.mjs --if-missing --best-effort",
+    "prestart": "node scripts/fetch-binaries.mjs --if-missing",
     "start": "electron .",
     "fetch-binaries": "node scripts/fetch-binaries.mjs",
-    "dist:exe": "electron-builder --win",
+    "build": "node scripts/fetch-binaries.mjs --if-missing && electron-builder --win",
+    "dist:exe": "node scripts/fetch-binaries.mjs --if-missing && electron-builder --win",
     "dist": "node scripts/fetch-binaries.mjs && electron-builder --win"
   },
   "build": {
     "appId": "com.mainframe.app",
     "productName": "Mainframe",
     "compression": "normal",
+    "beforePack": "scripts/before-pack.cjs",
     "afterPack": "scripts/after-pack.cjs",
     "directories": {
       "buildResources": "build",
@@ -90,5 +94,17 @@
     "marked": "^18.4.1",
     "pdf-parse": "^1.1.1",
     "turndown": "^7.2.5"
+  },
+  "allowScripts": {
+    "electron": true,
+    "electron-winstaller": true,
+    "ffmpeg-static": true
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "electron",
+      "electron-winstaller",
+      "ffmpeg-static"
+    ]
   }
 }

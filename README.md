@@ -5,7 +5,7 @@
 <h1 align="center">Mainframe</h1>
 
 <p align="center">
-  A fast, local Windows desktop video and audio downloader powered by <strong>Electron</strong>, <strong>yt-dlp</strong>, and <strong>FFmpeg</strong>.
+  A fast, local Windows desktop media downloader &amp; universal file converter powered by <strong>Electron</strong>, <strong>yt-dlp</strong>, and <strong>FFmpeg</strong>.
   <br />
   No accounts. No tracking. No cloud servers. Built with zero frontend frameworks.
 </p>
@@ -31,6 +31,7 @@
 
 - **Multi-platform downloads** — Paste links from **YouTube**, **TikTok**, **Instagram**, **Facebook**, or any direct HTTP/HTTPS media URL supported by `yt-dlp`, with automatic platform detection as you type.
 - **MP4 video & MP3 audio** — Pick video resolution (`4K`, `2K`, `1080p`, `720p`) or MP3 audio bitrate (`320`, `192`, `128` kbps) with live estimated output file sizes before downloading.
+- **Universal local converter + batch queue** — Convert **Video & Audio** (`MP4`, `MKV`, `MOV`, `WEBM`, `GIF`, `MP3`, `WAV`, `FLAC`, `M4A`, `OGG`), **Images** (`PNG`, `JPG`, `WEBP`, `AVIF`, `ICO`, `BMP`, `SVG`, `TIFF`, `PDF` with thumbnail previews & `1920px`/`1280px`/`800px` resize presets), **Documents** (`PDF`, `DOCX`, `Markdown`, `HTML`, `TXT`), and **Data & Spreadsheets** (`XLSX`, `CSV`, `JSON`, `YAML`, `XML`, `HTML`, `PDF`) — single-file or multi-file batch queue.
 - **100% local & private** — Runs directly on your machine using bundled `yt-dlp.exe` and `ffmpeg.exe`. No accounts, cookies, analytics, or external backend servers.
 - **Native Windows desktop experience** — Custom download folder picker (defaults to `Downloads`), native Windows taskbar progress bar, one-click **Open file** and **Show in folder** actions, single-instance window focus, and session download history.
 - **Real-time multi-stage progress** — Tracks video download, audio download, FFmpeg muxing/MP3 conversion, and file saving with live download speed (`KB/s` / `MB/s`) and instant cancellation.
@@ -64,34 +65,29 @@ Files are saved as `<sanitized-title>_<quality>.<mp4|mp3>` with automatic collis
 git clone https://github.com/imforxy/Mainframe-Desktop.git
 cd Mainframe-Desktop
 
-# 2. Install dependencies
+# 2. Install dependencies (automatically stages Electron, yt-dlp.exe & ffmpeg.exe)
 npm install
 
-# 3. Fetch yt-dlp.exe and ffmpeg.exe into resources/bin/
-npm run fetch-binaries
-
-# 4. Launch the Electron app
+# 3. Launch the Electron app
 npm start
 ```
 
-> `resources/bin/` is gitignored and populated automatically by `npm run fetch-binaries`, which downloads the latest `yt-dlp.exe` from GitHub Releases and copies `ffmpeg.exe` from `ffmpeg-static`.
+> `resources/bin/` is gitignored and populated automatically during `npm install` (and verified before `npm start` / `npm run build`). Run `npm run fetch-binaries` anytime to force-update `yt-dlp.exe` to the latest GitHub release.
 
 ---
 
 ## Building Windows Executables
 
-Package Mainframe into self-contained Windows `.exe` builds (with Electron, `yt-dlp.exe`, and `ffmpeg.exe` bundled inside — no runtime setup required on target machines):
+Package Mainframe into self-contained Windows `.exe` builds (with Electron, `yt-dlp.exe`, `ffmpeg.exe`, and all converter modules bundled inside — no runtime setup required on target machines):
 
 ```bash
-# Fetch latest binaries + build Windows packages into dist/
-npm run dist
+# Build installer_mainframe.exe and portable_mainframe.exe into dist/
+npm run build
 ```
 
-If `resources/bin/{yt-dlp.exe,ffmpeg.exe}` are already present and you only want to rebuild the `.exe` files:
-
-```bash
-npm run dist:exe
-```
+Other build commands:
+- `npm run dist:exe` — Builds both `.exe` artifacts (automatically fetches `yt-dlp.exe` / `ffmpeg.exe` only if missing).
+- `npm run dist` — Force-fetches the latest `yt-dlp.exe` release first, then builds both `.exe` artifacts.
 
 Outputs are generated in `dist/`:
 - **`portable_mainframe.exe`** — Single self-contained executable; double-click and run with no installation.
@@ -130,16 +126,19 @@ Mainframe-Desktop/
 │   ├── preload.js           # Safe contextBridge API (window.mainframe)
 │   ├── url.js               # Strict HTTP/HTTPS validator + private/local IP SSRF guard
 │   ├── ytdlp.js             # yt-dlp argument builders, size estimator, progress & error parsers
+│   ├── converter.js         # Unified converter registry, FFmpeg args & progress tracker
+│   ├── converters/          # Sandboxed image, document, spreadsheet/data & PDF helpers
 │   └── renderer/
 │       ├── index.html       # Single-page UI markup + strict CSP
 │       ├── styles.css       # Light/dark theme tokens, layout, controls, animations
 │       ├── theme-init.js    # Synchronous pre-paint theme initializer
-│       ├── app.js           # UI state machine, IPC bindings, canvas & WebGL2 effects
+│       ├── app.js           # UI state machine, batch queue, canvas & WebGL2 effects
 │       ├── assets/          # App PNG icon and animated Clawd SVG mascots
 │       └── fonts/           # Bundled local Rubik display font
 ├── scripts/
-│   ├── after-pack.cjs       # Embeds Windows icon & PE metadata into Mainframe.exe
-│   └── fetch-binaries.mjs   # Downloads yt-dlp.exe and stages ffmpeg.exe
+│   ├── before-pack.cjs      # Ensures yt-dlp.exe & ffmpeg.exe exist before packaging
+│   ├── after-pack.cjs       # Verifies bundled binaries & embeds Windows icon/PE metadata
+│   └── fetch-binaries.mjs   # Self-healing Electron, yt-dlp.exe & ffmpeg.exe installer
 ├── docs/                    # README icon and preview screenshots
 └── package.json             # Scripts and electron-builder Windows config
 ```
