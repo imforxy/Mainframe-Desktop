@@ -1,7 +1,7 @@
 const dns = require('node:dns/promises');
 const net = require('node:net');
 
-const INVALID = 'That does not look like a video link.';
+const INVALID = 'That does not look like a valid media link.';
 const MAX_LENGTH = 2048;
 const ALLOWED_PORTS = new Set(['', '80', '443']);
 
@@ -56,4 +56,4 @@ async function assertPublicHost(hostname) {
   if (addresses.some(isPrivateAddress)) throw new Error('That address is not allowed.');
 }
 
-module.exports = { validateUrl, assertPublicHost };
+module.exports = { validateUrl, assertPublicHost, isPrivateAddress };

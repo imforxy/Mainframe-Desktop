@@ -34,6 +34,19 @@ function bytesFor(format, duration) {
   return Math.round((format.tbr || format.vbr || format.abr || 0) * 125 * duration);
 }
 
+function formatSourceName(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const lower = s.toLowerCase();
+  if (lower === 'twitter' || lower.startsWith('twitter:')) return 'X';
+  if (lower === 'pinterest' || lower === 'pinterestcollection') return 'Pinterest';
+  if (lower === 'youtube') return 'YouTube';
+  if (lower === 'tiktok') return 'TikTok';
+  if (lower.startsWith('instagram')) return 'Instagram';
+  if (lower.startsWith('facebook')) return 'Facebook';
+  return s;
+}
+
 function summarize(info) {
   const formats = info.formats ?? [];
   const duration = info.duration ?? 0;
@@ -67,11 +80,12 @@ function summarize(info) {
   const audioSizes = Object.fromEntries(AUDIO_BITRATES.map((b) => [String(b), Math.round(b * 125 * duration)]));
 
   return {
+    mediaType: 'video',
     title: info.title || 'Untitled',
     author: info.uploader || info.channel || '',
     duration,
     thumbnail: info.thumbnail || '',
-    source: info.extractor_key || info.extractor || '',
+    source: formatSourceName(info.extractor_key || info.extractor || ''),
     qualities: heights.map((h) => ({ value: `${h}p`, label: TIER_LABELS[h] ? `${h}p (${TIER_LABELS[h]})` : `${h}p` })),
     defaultQuality: heights.includes(1080) ? '1080p' : `${heights[0]}p`,
     bitrates: AUDIO_BITRATES.map(String),

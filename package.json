@@ -1,6 +1,6 @@
 {
   "name": "mainframe",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Local Windows media downloader and universal file converter powered by Electron, yt-dlp, and FFmpeg",
   "author": "FORXY",
   "homepage": "https://github.com/imforxy/Mainframe-Desktop#readme",

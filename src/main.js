@@ -6,6 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { validateUrl, assertPublicHost } = require('./url');
 const ytdlp = require('./ytdlp');
+const social = require('./social');
+const socialBrowser = require('./social-browser');
 const converter = require('./converter');
 const imageConverter = require('./converters/image');
 const documentConverter = require('./converters/document');
@@ -17,16 +19,35 @@ const binDir = app.isPackaged
 const YTDLP = path.join(binDir, 'yt-dlp.exe');
 const FFMPEG = path.join(binDir, 'ffmpeg.exe');
 const MAX_JOBS = 3;
+const MAX_STREAM_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB cap (matches yt-dlp --max-filesize 2G)
 const JOB_TIMEOUT_MS = 15 * 60 * 1000;
 const CONVERT_TIMEOUT_MS = 30 * 60 * 1000;
 const RESOLVE_TIMEOUT_MS = 60 * 1000;
 const PROBE_TIMEOUT_MS = 15 * 1000;
 const ALLOWED_EXTERNAL_URLS = new Set(['https://github.com/imforxy']);
 
-const jobs = new Map(); // id -> { child, dir, sender, kind, title, quality, stderr, cancelled, timedOut, timer }
+const jobs = new Map(); // id -> { child, abortController, dir, sender, kind, title, quality, stderr, cancelled, timedOut, timer }
 const convertJobs = new Map(); // id -> { child, dir, sender, outFile, baseName, format, stderr, cancelled, timedOut, timer }
 const saved = new Map(); // id -> absolute path of the saved file
+const resolvedCache = new Map(); // resolveId -> cached resolution payload (including _internal)
+const MAX_RESOLVED_CACHE = 40;
 let mainWindow = null;
+
+function cacheResolved(entry) {
+  if (!entry || !entry.resolveId) return;
+  resolvedCache.delete(entry.resolveId);
+  resolvedCache.set(entry.resolveId, entry);
+  while (resolvedCache.size > MAX_RESOLVED_CACHE) {
+    const oldest = resolvedCache.keys().next().value;
+    resolvedCache.delete(oldest);
+  }
+}
+
+function stripInternal(entry) {
+  if (!entry) return entry;
+  const { _internal, ...pub } = entry;
+  return pub;
+}
 
 if (process.platform === 'win32') {
   app.setAppUserModelId('com.mainframe.app');
@@ -431,7 +452,10 @@ function cancelJob(id) {
   const job = jobs.get(id);
   if (!job) return;
   job.cancelled = true;
-  killTree(job.child);
+  if (job.abortController) {
+    try { job.abortController.abort(); } catch {}
+  }
+  if (job.child) killTree(job.child);
 }
 
 async function moveFile(src, dest) {
@@ -441,6 +465,331 @@ async function moveFile(src, dest) {
     if (err.code !== 'EXDEV') throw err;
     await fs.promises.copyFile(src, dest);
   }
+}
+
+async function streamUrlToFile(mediaUrl, destPath, { headers = {}, signal, onProgress } = {}) {
+  let current = mediaUrl;
+  let response = null;
+  for (let hop = 0; hop <= 6; hop++) {
+    const u = validateUrl(current);
+    await assertPublicHost(u.hostname);
+    const res = await fetch(u.href, {
+      redirect: 'manual',
+      signal,
+      headers: {
+        'User-Agent': socialBrowser.CHROME_UA,
+        'Accept-Language': 'en-US,en;q=0.9',
+        ...headers,
+      },
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      if (!loc) {
+        response = res;
+        break;
+      }
+      current = new URL(loc, u.href).href;
+      continue;
+    }
+    response = res;
+    break;
+  }
+
+  if (!response || !response.ok || !response.body) {
+    throw new Error(`Could not download media (HTTP ${response?.status || 'error'}).`);
+  }
+
+  const total = Number.parseInt(response.headers.get('content-length') || '0', 10) || 0;
+  if (total > MAX_STREAM_BYTES) {
+    throw new Error('File exceeds the 2 GB download limit.');
+  }
+  const contentType = response.headers.get('content-type') || '';
+  const reader = response.body.getReader();
+  const out = fs.createWriteStream(destPath);
+  let loaded = 0;
+  let lastTick = Date.now();
+  let bytesAtLastTick = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = Buffer.from(value);
+      loaded += chunk.length;
+      if (loaded > MAX_STREAM_BYTES) {
+        try { await reader.cancel(); } catch {}
+        throw new Error('File exceeds the 2 GB download limit.');
+      }
+      if (!out.write(chunk)) {
+        await new Promise((resolve) => out.once('drain', resolve));
+      }
+      const now = Date.now();
+      const elapsed = now - lastTick;
+      if (onProgress && (elapsed >= 120 || (total && loaded >= total))) {
+        const speed = elapsed > 0 ? ((loaded - bytesAtLastTick) / elapsed) * 1000 : null;
+        lastTick = now;
+        bytesAtLastTick = loaded;
+        onProgress({ loaded, total, speed });
+      }
+    }
+    await new Promise((resolve, reject) => {
+      out.on('error', reject);
+      out.end(resolve);
+    });
+    return { loaded, contentType };
+  } catch (err) {
+    out.destroy();
+    try { fs.rmSync(destPath, { force: true }); } catch {}
+    throw err;
+  }
+}
+
+function transcodeToMp3(inputPath, outputPath, bitrate, job) {
+  return new Promise((resolve, reject) => {
+    const args = ['-hide_banner', '-y', '-i', inputPath, '-vn', '-c:a', 'libmp3lame', '-b:a', `${bitrate}k`, outputPath];
+    const child = spawn(FFMPEG, args, { windowsHide: true });
+    job.child = child;
+    let err = '';
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk) => { err = (err + chunk).slice(-3000); });
+    child.on('error', (e) => reject(new Error(spawnError(e, 'ffmpeg'))));
+    child.on('close', (code) => {
+      job.child = null;
+      if (job.cancelled) return reject(new Error('Cancelled'));
+      if (code !== 0 || !fs.existsSync(outputPath)) {
+        return reject(new Error(converter.errorFromFfmpegStderr(err) || 'Could not convert audio to MP3.'));
+      }
+      resolve();
+    });
+  });
+}
+
+function startDirectVideoJob(sender, { cached, kind, quality, title }) {
+  if (jobs.size >= MAX_JOBS) throw new Error('Three downloads are already running.');
+  const id = crypto.randomUUID();
+  const dir = path.join(os.tmpdir(), 'mainframe-jobs', id);
+  fs.mkdirSync(dir, { recursive: true });
+
+  const abortController = new AbortController();
+  const job = {
+    child: null,
+    abortController,
+    dir,
+    sender,
+    kind,
+    title,
+    quality,
+    stderr: '',
+    cancelled: false,
+    timedOut: false,
+    timer: null,
+  };
+  job.timer = setTimeout(() => {
+    job.timedOut = true;
+    cancelJob(id);
+  }, JOB_TIMEOUT_MS);
+  jobs.set(id, job);
+
+  const run = async () => {
+    try {
+      const videoUrls = cached._internal?.videoUrls || {};
+      const headers = cached._internal?.headers || {};
+      const mediaUrl = (kind === 'video' ? videoUrls[quality] : null)
+        || videoUrls[cached.defaultQuality]
+        || Object.values(videoUrls)[0];
+      if (!mediaUrl) throw new Error('Could not find a downloadable video stream.');
+
+      const tmpVideo = path.join(dir, 'source.mp4');
+      await streamUrlToFile(mediaUrl, tmpVideo, {
+        headers,
+        signal: abortController.signal,
+        onProgress: ({ loaded, total, speed }) => {
+          if (job.cancelled) return;
+          const pct = total > 0 ? (loaded / total) * (kind === 'audio' ? 82 : 95) : 35;
+          const phase = kind === 'audio' ? 'downloading-audio' : 'downloading-video';
+          send(sender, 'job:progress', { id, percent: Math.min(95, pct), speed, phase });
+          BrowserWindow.fromWebContents(sender)?.setProgressBar(Math.min(0.95, pct / 100));
+        },
+      });
+
+      if (job.cancelled) return;
+
+      let finalTemp = tmpVideo;
+      let ext = '.mp4';
+      if (kind === 'audio') {
+        send(sender, 'job:progress', { id, percent: 88, speed: null, phase: 'converting' });
+        BrowserWindow.fromWebContents(sender)?.setProgressBar(0.88);
+        const mp3Path = path.join(dir, 'output.mp3');
+        await transcodeToMp3(tmpVideo, mp3Path, quality, job);
+        finalTemp = mp3Path;
+        ext = '.mp3';
+      }
+
+      if (job.cancelled) return;
+      send(sender, 'job:progress', { id, percent: 99, speed: null, phase: 'saving' });
+      BrowserWindow.fromWebContents(sender)?.setProgressBar(0.99);
+
+      const safeTitle = ytdlp.sanitizeFilename(title || cached.title);
+      const name = `${safeTitle}_${quality}${ext}`;
+      const targetDir = getDownloadDir();
+      fs.mkdirSync(targetDir, { recursive: true });
+      const dest = uniquePath(targetDir, name);
+      await moveFile(finalTemp, dest);
+      saved.set(id, dest);
+      send(sender, 'job:done', { id, name: path.basename(dest), count: 1 });
+    } catch (err) {
+      if (job.cancelled) return;
+      const msg = job.timedOut ? 'Timed out after 15 minutes.' : (err?.message || 'Download failed.');
+      send(sender, 'job:failed', { id, message: msg });
+    } finally {
+      jobs.delete(id);
+      clearTimeout(job.timer);
+      BrowserWindow.fromWebContents(sender)?.setProgressBar(-1);
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+    }
+  };
+
+  setImmediate(run);
+  return id;
+}
+
+function startDirectMediaJob(sender, { cached, title, imageFormat = 'original', selectedIndices = null }) {
+  if (jobs.size >= MAX_JOBS) throw new Error('Three downloads are already running.');
+  const allItems = cached._internal?.items || [];
+  let chosen = allItems;
+  if (Array.isArray(selectedIndices) && selectedIndices.length) {
+    const pickSet = new Set(selectedIndices.map((n) => Number(n)));
+    chosen = allItems.filter((item) => pickSet.has(item.index));
+  }
+  if (!chosen.length) throw new Error('Select at least one item to download.');
+
+  const id = crypto.randomUUID();
+  const dir = path.join(os.tmpdir(), 'mainframe-jobs', id);
+  fs.mkdirSync(dir, { recursive: true });
+
+  const abortController = new AbortController();
+  const job = {
+    child: null,
+    abortController,
+    dir,
+    sender,
+    kind: chosen.length > 1 ? 'gallery' : (chosen[0].type === 'video' ? 'video' : 'image'),
+    title,
+    quality: imageFormat,
+    stderr: '',
+    cancelled: false,
+    timedOut: false,
+    timer: null,
+  };
+  job.timer = setTimeout(() => {
+    job.timedOut = true;
+    cancelJob(id);
+  }, JOB_TIMEOUT_MS);
+  jobs.set(id, job);
+
+  const run = async () => {
+    try {
+      const headers = cached._internal?.headers || {};
+      const targetDir = getDownloadDir();
+      fs.mkdirSync(targetDir, { recursive: true });
+      const safeTitle = ytdlp.sanitizeFilename(title || cached.title);
+      const totalItems = chosen.length;
+      const itemFractions = new Array(totalItems).fill(0);
+      let completedCount = 0;
+
+      const emitOverall = (speed = null, phase = 'downloading') => {
+        if (job.cancelled) return;
+        const avg = itemFractions.reduce((s, v) => s + v, 0) / totalItems;
+        const percent = Math.max(1, Math.min(96, avg * 95));
+        send(sender, 'job:progress', { id, percent, speed, phase, completed: completedCount, total: totalItems });
+        BrowserWindow.fromWebContents(sender)?.setProgressBar(percent / 100);
+      };
+
+      const savedPaths = new Array(totalItems);
+      const concurrency = Math.min(3, totalItems);
+      let cursor = 0;
+
+      const worker = async () => {
+        while (cursor < totalItems) {
+          if (job.cancelled) return;
+          const idx = cursor++;
+          const item = chosen[idx];
+          const rawExt = item.ext || (item.type === 'video' ? 'mp4' : 'jpg');
+          const rawPath = path.join(dir, `item_${idx}.${rawExt}`);
+
+          const dl = await streamUrlToFile(item.url, rawPath, {
+            headers,
+            signal: abortController.signal,
+            onProgress: ({ loaded, total, speed }) => {
+              itemFractions[idx] = total > 0 ? Math.min(0.95, loaded / total) : 0.45;
+              emitOverall(speed, item.type === 'video' ? 'downloading-video' : 'downloading-image');
+            },
+          });
+
+          if (job.cancelled) return;
+
+          let finalTemp = rawPath;
+          let finalExt = dl.contentType
+            ? social.extFromContentType(dl.contentType, rawExt)
+            : rawExt;
+          if (!/^[a-z0-9]{2,5}$/i.test(finalExt)) {
+            finalExt = item.type === 'video' ? 'mp4' : 'jpg';
+          }
+
+          // Optional local image format conversion using bundled imageConverter
+          if (item.type === 'image' && imageFormat !== 'original' && imageFormat !== finalExt) {
+            emitOverall(null, 'converting-image');
+            const convertedPath = path.join(dir, `item_${idx}_conv.${imageFormat}`);
+            await imageConverter.convertImage({
+              inputPath: rawPath,
+              outputPath: convertedPath,
+              format: imageFormat,
+              quality: 'high',
+              maxSize: 0,
+              ffmpegPath: FFMPEG,
+            });
+            finalTemp = convertedPath;
+            finalExt = imageFormat;
+          }
+
+          if (job.cancelled) return;
+          const fileName = totalItems === 1
+            ? `${safeTitle}.${finalExt}`
+            : `${safeTitle}_${idx + 1}.${finalExt}`;
+          const dest = uniquePath(targetDir, fileName);
+          await moveFile(finalTemp, dest);
+          savedPaths[idx] = dest;
+          itemFractions[idx] = 1;
+          completedCount += 1;
+          emitOverall(null, completedCount === totalItems ? 'saving' : 'downloading-image');
+        }
+      };
+
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+      if (job.cancelled) return;
+
+      const validPaths = savedPaths.filter(Boolean);
+      if (!validPaths.length) throw new Error('No files were downloaded.');
+
+      saved.set(id, validPaths[0]);
+      const displayName = validPaths.length === 1
+        ? path.basename(validPaths[0])
+        : `${validPaths.length} files (${path.basename(validPaths[0])} + ${validPaths.length - 1} more)`;
+      send(sender, 'job:done', { id, name: displayName, count: validPaths.length });
+    } catch (err) {
+      if (job.cancelled) return;
+      const msg = job.timedOut ? 'Timed out after 15 minutes.' : (err?.message || 'Download failed.');
+      send(sender, 'job:failed', { id, message: msg });
+    } finally {
+      jobs.delete(id);
+      clearTimeout(job.timer);
+      BrowserWindow.fromWebContents(sender)?.setProgressBar(-1);
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+    }
+  };
+
+  setImmediate(run);
+  return id;
 }
 
 async function finishJob(id, code) {
@@ -572,17 +921,98 @@ ipcMain.handle('settings:choose-dir', async (e) => {
 
 ipcMain.handle('settings:open-dir', () => shell.openPath(getDownloadDir()));
 
-ipcMain.handle('resolve', async (_e, raw) => {
+async function resolveAnyUrl(raw) {
   const url = validateUrl(raw);
   await assertPublicHost(url.hostname);
-  const info = await resolveInfo(url.href);
-  return { url: url.href, ...ytdlp.summarize(info) };
-});
+  const platform = social.detectPlatform(url);
+  let ytdlpTargetUrl = url.href;
+
+  // Fast native extractors for X, Threads, Pinterest, and direct image URLs
+  if (platform === 'x' || platform === 'pinterest' || platform === 'threads' || platform === 'direct-image') {
+    const socialResult = await social.resolveSocialMedia(url, {
+      browserExtractor: socialBrowser.extractPageMediaWithBrowser,
+    });
+    if (socialResult && socialResult.fallbackYtDlpUrl) {
+      const fbUrl = validateUrl(socialResult.fallbackYtDlpUrl);
+      await assertPublicHost(fbUrl.hostname);
+      ytdlpTargetUrl = fbUrl.href;
+    } else if (socialResult) {
+      cacheResolved(socialResult);
+      return stripInternal(socialResult);
+    } else if (platform === 'threads') {
+      throw new Error('Could not find a public photo or video in that Threads post.');
+    } else if (platform === 'pinterest') {
+      throw new Error('Could not find a public picture or video in that Pinterest link.');
+    } else if (platform === 'direct-image') {
+      throw new Error('Could not read that image link.');
+    }
+    // Otherwise (e.g., X Spaces/Broadcasts or Pinterest HLS/embedded video), fall through to yt-dlp
+  }
+
+  try {
+    const info = await resolveInfo(ytdlpTargetUrl);
+    const summarized = {
+      resolveId: crypto.randomUUID(),
+      url: ytdlpTargetUrl,
+      engine: 'ytdlp',
+      ...ytdlp.summarize(info),
+    };
+    cacheResolved(summarized);
+    return summarized;
+  } catch (ytErr) {
+    // If Instagram has no video (e.g., a photo or carousel post), try photo extraction
+    if (platform === 'instagram') {
+      const igPhotos = await social.resolveInstagramPhotos(url, {
+        browserExtractor: socialBrowser.extractPageMediaWithBrowser,
+      });
+      if (igPhotos) {
+        cacheResolved(igPhotos);
+        return stripInternal(igPhotos);
+      }
+    }
+    throw ytErr;
+  }
+}
+
+ipcMain.handle('resolve', async (_e, raw) => resolveAnyUrl(raw));
 
 ipcMain.handle('job:start', async (e, opts = {}) => {
-  const { url, kind, quality, title } = opts;
+  const { url, resolveId, kind, quality, title, imageFormat, selectedIndices } = opts;
   const href = validateUrl(url).href;
   await assertPublicHost(new URL(href).hostname);
+
+  let cached = resolveId ? resolvedCache.get(resolveId) : null;
+  if (!cached && (kind === 'image' || kind === 'gallery')) {
+    const reResolved = await resolveAnyUrl(href);
+    cached = resolvedCache.get(reResolved.resolveId);
+  }
+
+  if (kind === 'image' || kind === 'gallery') {
+    if (!cached || cached.engine !== 'direct-media') {
+      throw new Error('Could not prepare picture download. Please click Find again.');
+    }
+    const fmt = String(imageFormat || 'original').toLowerCase();
+    if (!social.IMAGE_FORMATS.includes(fmt)) throw new Error('Unsupported image format.');
+    return startDirectMediaJob(e.sender, {
+      cached,
+      title: String(title ?? cached.title ?? ''),
+      imageFormat: fmt,
+      selectedIndices,
+    });
+  }
+
+  if (cached && cached.engine === 'direct-video') {
+    const allowedVideo = (cached.qualities || []).map((q) => q.value);
+    const allowed = kind === 'video' ? allowedVideo : ytdlp.AUDIO_BITRATES.map(String);
+    if (!allowed.includes(String(quality))) throw new Error('Unsupported quality.');
+    return startDirectVideoJob(e.sender, {
+      cached,
+      kind,
+      quality: String(quality),
+      title: String(title ?? cached.title ?? ''),
+    });
+  }
+
   const allowed = kind === 'video'
     ? ytdlp.VIDEO_TIERS.map((h) => `${h}p`)
     : ytdlp.AUDIO_BITRATES.map(String);

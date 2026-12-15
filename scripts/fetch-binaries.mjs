@@ -106,7 +106,7 @@ async function downloadYtDlp(destPath) {
       const response = await fetch(YTDLP_URL, {
         redirect: 'follow',
         signal: controller.signal,
-        headers: { 'User-Agent': 'Mainframe-Desktop-Build/1.0' },
+        headers: { 'User-Agent': 'Mainframe-Desktop-Build/2.0' },
       });
       if (!response.ok) {
         throw new Error(`yt-dlp download failed: HTTP ${response.status} ${response.statusText}`);

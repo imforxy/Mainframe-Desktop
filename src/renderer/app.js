@@ -80,6 +80,13 @@ const els = {
   author: $('#author'),
   size: $('#size'),
   spec: $('#spec'),
+  videoControls: $('#video-controls'),
+  imageControls: $('#image-controls'),
+  galleryWrap: $('#gallery-wrap'),
+  galleryCount: $('#gallery-count'),
+  galleryToggleAll: $('#gallery-toggle-all'),
+  galleryGrid: $('#gallery-grid'),
+  imageFormat: $('#image-format'),
   qualityLabel: $('#quality-label'),
   quality: $('#quality'),
   download: $('#download'),
@@ -123,20 +130,28 @@ const els = {
 };
 
 const PLATFORMS = {
-  YouTube: /(^|\.)youtube\.com$|(^|\.)youtu\.be$/,
-  TikTok: /(^|\.)tiktok\.com$/,
-  Instagram: /(^|\.)instagram\.com$/,
-  Facebook: /(^|\.)facebook\.com$|(^|\.)fb\.com$|(^|\.)fb\.watch$/,
+  YouTube: /(^|\.)youtube\.com$|(^|\.)youtu\.be$/i,
+  X: /(^|\.)(x\.com|twitter\.com|fxtwitter\.com|vxtwitter\.com|fixupx\.com|fixvx\.com|pbs\.twimg\.com)$/i,
+  Threads: /(^|\.)(threads\.net|threads\.com)$/i,
+  Pinterest: /(^|\.)pinterest\.[a-z.]+$|(^|\.)pin\.it$|(^|\.)pinimg\.com$/i,
+  TikTok: /(^|\.)tiktok\.com$/i,
+  Instagram: /(^|\.)instagram\.com$/i,
+  Facebook: /(^|\.)facebook\.com$|(^|\.)fb\.com$|(^|\.)fb\.watch$/i,
 };
 
 const SHORT_TIER = { '2160p': '4K', '1440p': '2K' };
+const IMAGE_FORMAT_LABELS = { original: 'Original', png: 'PNG', jpg: 'JPG', webp: 'WEBP' };
 
 let info = null;
 let kind = 'video';
 let selectedQuality = '1080p';
+let selectedImageFormat = 'original';
+let selectedGalleryIndices = new Set();
 let current = null; // recent entry for the link in `info`
 let recentItems = [];
 let jobId = null;
+let startingJob = false;
+const pendingJobEvents = new Map(); // id -> Array<{ type, data }>
 let lastSavedId = null;
 let lastPercent = 0;
 
@@ -185,7 +200,7 @@ function validate(raw) {
     const url = new URL(text);
     if ((url.protocol === 'http:' || url.protocol === 'https:') && url.hostname.includes('.')) return null;
   } catch {}
-  return 'That does not look like a video link.';
+  return 'That does not look like a valid media link.';
 }
 
 function setMessage(text, isError = false) {
@@ -225,7 +240,23 @@ function setStatus(status) {
   renderRecent();
 }
 
+function isImageResult(item = info) {
+  return !!item && (item.mediaType === 'image' || item.mediaType === 'gallery');
+}
+
 function defaultSaveLabel() {
+  if (isImageResult()) {
+    const total = info.items?.length || 1;
+    if (total > 1) {
+      const n = selectedGalleryIndices.size;
+      if (n === 0) return 'Select items to save';
+      return n === total ? `Save all ${total} items` : `Save ${n} of ${total} items`;
+    }
+    const fmt = selectedImageFormat === 'original'
+      ? (info.items?.[0]?.ext || 'image').toUpperCase()
+      : selectedImageFormat.toUpperCase();
+    return `Save picture (${fmt})`;
+  }
   return kind === 'video'
     ? `Save ${selectedQuality} MP4`
     : `Save ${selectedQuality} kbps MP3`;
@@ -297,12 +328,106 @@ function stopCurrentJob() {
 }
 
 function updateSpec() {
+  if (isImageResult()) {
+    const items = info.items || [];
+    const total = items.length;
+    if (total === 1) {
+      const item = items[0];
+      const extLabel = (selectedImageFormat === 'original' ? (item.ext || 'jpg') : selectedImageFormat).toUpperCase();
+      els.size.textContent = item.size ? formatBytes(item.size) : (item.width && item.height ? `${item.width}×${item.height}` : 'Ready');
+      els.spec.textContent = selectedImageFormat === 'original' ? `Original ${extLabel}` : `Convert to ${extLabel}`;
+    } else {
+      const selCount = selectedGalleryIndices.size;
+      const parts = [];
+      if (info.imageCount) parts.push(`${info.imageCount} ${info.imageCount === 1 ? 'photo' : 'photos'}`);
+      if (info.videoCount) parts.push(`${info.videoCount} ${info.videoCount === 1 ? 'video' : 'videos'}`);
+      els.size.textContent = `${selCount}/${total} selected`;
+      els.spec.textContent = parts.join(' · ') || `${total} items`;
+    }
+    if (!jobId) {
+      els.downloadLabel.textContent = defaultSaveLabel();
+      els.download.disabled = total > 1 && selectedGalleryIndices.size === 0;
+    }
+    return;
+  }
+
   const bytes = kind === 'video' ? info.sizes.video[selectedQuality] : info.sizes.audio[selectedQuality];
   els.size.textContent = bytes ? formatBytes(bytes) : 'Size unknown';
   els.spec.textContent = kind === 'video' ? `${selectedQuality} MP4` : `${selectedQuality} kbps MP3`;
   if (!jobId) {
     els.downloadLabel.textContent = defaultSaveLabel();
+    els.download.disabled = false;
   }
+}
+
+function renderImageFormats() {
+  const formats = info.imageFormats || ['original', 'png', 'jpg', 'webp'];
+  els.imageFormat.replaceChildren(...formats.map((fmt) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tier-btn';
+    btn.dataset.value = fmt;
+    btn.setAttribute('role', 'radio');
+    const isActive = fmt === selectedImageFormat;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-checked', String(isActive));
+    btn.textContent = IMAGE_FORMAT_LABELS[fmt] || fmt.toUpperCase();
+    btn.addEventListener('click', () => {
+      if (selectedImageFormat === fmt) return;
+      selectedImageFormat = fmt;
+      stopCurrentJob();
+      renderImageFormats();
+      updateSpec();
+    });
+    return btn;
+  }));
+}
+
+function renderGallery() {
+  const items = info?.items || [];
+  const multi = items.length > 1;
+  els.galleryWrap.hidden = !multi;
+  if (!multi) return;
+
+  const selCount = selectedGalleryIndices.size;
+  els.galleryCount.textContent = `Post media (${selCount} of ${items.length} selected)`;
+  els.galleryToggleAll.textContent = selCount === items.length ? 'Deselect all' : 'Select all';
+
+  els.galleryGrid.replaceChildren(...items.map((item) => {
+    const isSelected = selectedGalleryIndices.has(item.index);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `gallery-item${isSelected ? ' selected' : ''}`;
+    btn.setAttribute('aria-pressed', String(isSelected));
+    btn.title = `${item.type === 'video' ? 'Video' : 'Picture'} #${item.index + 1}${item.width && item.height ? ` (${item.width}×${item.height})` : ''}`;
+
+    const img = document.createElement('img');
+    img.referrerPolicy = 'no-referrer';
+    img.src = item.thumbnail;
+    img.alt = '';
+    img.loading = 'lazy';
+    btn.append(img);
+
+    const check = document.createElement('span');
+    check.className = 'gallery-check';
+    check.setAttribute('aria-hidden', 'true');
+    check.innerHTML = '<svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2.2 6.2 4.8 8.8 9.8 3.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    btn.append(check);
+
+    const badge = document.createElement('span');
+    badge.className = 'gallery-badge';
+    badge.textContent = item.type === 'video' ? 'MP4' : (item.ext || 'IMG').toUpperCase();
+    btn.append(badge);
+
+    btn.addEventListener('click', () => {
+      stopCurrentJob();
+      if (selectedGalleryIndices.has(item.index)) selectedGalleryIndices.delete(item.index);
+      else selectedGalleryIndices.add(item.index);
+      renderGallery();
+      updateSpec();
+    });
+    return btn;
+  }));
 }
 
 function renderQualityTiers() {
@@ -342,14 +467,37 @@ function setKind(next) {
 function showResult() {
   els.windowBody.classList.add('has-result');
   els.result.hidden = false;
+  els.after.hidden = true;
+  els.thumb.removeAttribute('src');
   els.thumb.hidden = !info.thumbnail;
   els.thumbFallback.hidden = !!info.thumbnail;
-  els.thumb.src = info.thumbnail;
-  els.duration.textContent = formatDuration(info.duration);
+  if (info.thumbnail) els.thumb.src = info.thumbnail;
   els.source.textContent = info.source;
   els.title.textContent = info.title;
   els.author.textContent = info.author;
-  setKind(kind);
+
+  const imageMode = isImageResult();
+  els.videoControls.hidden = imageMode;
+  els.imageControls.hidden = !imageMode;
+
+  if (imageMode) {
+    const items = info.items || [];
+    selectedImageFormat = info.defaultImageFormat || 'original';
+    selectedGalleryIndices = new Set(items.map((it) => it.index));
+    if (items.length > 1) {
+      els.duration.textContent = `${items.length} items`;
+    } else if (info.dimensions?.width && info.dimensions?.height) {
+      els.duration.textContent = `${info.dimensions.width}×${info.dimensions.height}`;
+    } else {
+      els.duration.textContent = (items[0]?.ext || 'IMG').toUpperCase();
+    }
+    renderGallery();
+    renderImageFormats();
+    updateSpec();
+  } else {
+    els.duration.textContent = formatDuration(info.duration);
+    setKind(kind);
+  }
   setWindowStatus('ready', 'Ready to download');
 }
 
@@ -359,31 +507,73 @@ function onThumbError() {
 }
 
 async function startDownload() {
-  if (!info || jobId) return;
+  if (!info || jobId || startingJob) return;
+  const imageMode = isImageResult();
+  if (imageMode && info.items?.length > 1 && selectedGalleryIndices.size === 0) {
+    return setMessage('Select at least one item to download.', true);
+  }
+  startingJob = true;
+  lastPercent = 0;
   lastSavedId = null;
   els.after.hidden = true;
   setStatus('Working');
-  setWindowStatus('working', 'Preparing stream...');
-  els.downloadLabel.textContent = 'Preparing stream...';
+  setWindowStatus('working', imageMode ? 'Downloading media...' : 'Preparing stream...');
+  els.downloadLabel.textContent = imageMode ? 'Downloading...' : 'Preparing stream...';
   els.download.disabled = true;
   els.download.classList.add('is-working', 'is-indeterminate');
   setPipelineDownloading(true);
   setDownloadProgress(0);
   els.cancel.hidden = false;
   try {
-    jobId = await api.start({
-      url: info.url,
-      kind,
-      quality: selectedQuality,
-      title: info.title,
-    });
+    const payload = imageMode
+      ? {
+          url: info.url,
+          resolveId: info.resolveId,
+          kind: info.mediaType,
+          imageFormat: selectedImageFormat,
+          selectedIndices: [...selectedGalleryIndices],
+          title: info.title,
+        }
+      : {
+          url: info.url,
+          resolveId: info.resolveId,
+          kind,
+          quality: selectedQuality,
+          title: info.title,
+        };
+    const startedId = await api.start(payload);
+    jobId = startedId;
+    startingJob = false;
+    // Replay any fast progress/completion events that arrived before api.start() resolved
+    const queued = pendingJobEvents.get(startedId);
+    if (queued) {
+      pendingJobEvents.delete(startedId);
+      for (const evt of queued) handleJobEvent(evt.type, evt.data);
+    }
   } catch (err) {
+    startingJob = false;
     setPipelineDownloading(false);
     setStatus('Failed');
     setWindowStatus('error', 'Download failed');
     setMessage(errorText(err), true);
     resetDownloadButton();
   }
+}
+
+els.galleryToggleAll?.addEventListener('click', () => {
+  if (!info?.items?.length) return;
+  stopCurrentJob();
+  if (selectedGalleryIndices.size === info.items.length) {
+    selectedGalleryIndices.clear();
+  } else {
+    selectedGalleryIndices = new Set(info.items.map((it) => it.index));
+  }
+  renderGallery();
+  updateSpec();
+});
+
+for (const badge of document.querySelectorAll('#platforms [data-platform]')) {
+  badge.addEventListener('click', () => els.input.focus());
 }
 
 els.thumb.addEventListener('error', onThumbError);
@@ -434,7 +624,12 @@ els.form.addEventListener('submit', async (event) => {
   setMessage('');
   try {
     info = await api.resolve(els.input.value.trim());
-    current = { title: info.title, duration: info.duration, status: 'Ready' };
+    const recentMeta = info.mediaType === 'gallery'
+      ? `${info.items?.length || 0} items`
+      : info.mediaType === 'image'
+        ? (info.dimensions ? `${info.dimensions.width}×${info.dimensions.height}` : 'Picture')
+        : '';
+    current = { title: info.title, duration: info.duration, meta: recentMeta, status: 'Ready' };
     recentItems = [current, ...recentItems].slice(0, 3);
     renderRecent();
     showResult();
@@ -486,6 +681,18 @@ function formatProgressLabels(phase, whole, speed) {
         status: `Downloading audio ${whole}%`,
         badge: `${whole}%`,
       };
+    case 'downloading-image':
+      return {
+        button: `Downloading picture ${whole}%${speedText}`,
+        status: `Downloading picture ${whole}%`,
+        badge: `${whole}%`,
+      };
+    case 'converting-image':
+      return {
+        button: 'Converting picture...',
+        status: 'Converting picture...',
+        badge: 'Converting',
+      };
     case 'merging':
       return {
         button: 'Merging video & audio...',
@@ -519,39 +726,48 @@ function formatProgressLabels(phase, whole, speed) {
   }
 }
 
-api.on('job:progress', ({ id, percent, speed, phase }) => {
-  if (id !== jobId) return;
-  els.download.classList.remove('is-indeterminate');
-  lastPercent = Math.max(lastPercent, Math.min(99, percent));
-  const whole = Math.floor(lastPercent);
-  setDownloadProgress(lastPercent);
-  const labels = formatProgressLabels(phase, whole, speed);
-  els.downloadLabel.textContent = labels.button;
-  setWindowStatus('working', labels.status);
-  setStatus(labels.badge);
-});
+function handleJobEvent(type, data) {
+  if (startingJob && !jobId && data?.id) {
+    if (!pendingJobEvents.has(data.id)) pendingJobEvents.set(data.id, []);
+    pendingJobEvents.get(data.id).push({ type, data });
+    return;
+  }
+  if (!data || data.id !== jobId) return;
 
-api.on('job:done', ({ id, name }) => {
-  if (id !== jobId) return;
-  jobId = null;
-  lastSavedId = id;
-  setPipelineDownloading(false);
-  resetDownloadButton('Save again');
-  els.after.hidden = false;
-  setWindowStatus('saved', 'Saved');
-  setStatus('Saved');
-  setMessage(`Saved ${name}`);
-});
+  if (type === 'progress') {
+    const { percent, speed, phase } = data;
+    els.download.classList.remove('is-indeterminate');
+    lastPercent = Math.max(lastPercent, Math.min(99, percent));
+    const whole = Math.floor(lastPercent);
+    setDownloadProgress(lastPercent);
+    const labels = formatProgressLabels(phase, whole, speed);
+    els.downloadLabel.textContent = labels.button;
+    setWindowStatus('working', labels.status);
+    setStatus(labels.badge);
+  } else if (type === 'done') {
+    const { id, name } = data;
+    jobId = null;
+    lastSavedId = id;
+    setPipelineDownloading(false);
+    resetDownloadButton('Save again');
+    els.after.hidden = false;
+    setWindowStatus('saved', 'Saved');
+    setStatus('Saved');
+    setMessage(`Saved ${name}`);
+  } else if (type === 'failed') {
+    const { message } = data;
+    jobId = null;
+    setPipelineDownloading(false);
+    resetDownloadButton();
+    setWindowStatus('error', 'Download failed');
+    setStatus('Failed');
+    setMessage(message, true);
+  }
+}
 
-api.on('job:failed', ({ id, message }) => {
-  if (id !== jobId) return;
-  jobId = null;
-  setPipelineDownloading(false);
-  resetDownloadButton();
-  setWindowStatus('error', 'Download failed');
-  setStatus('Failed');
-  setMessage(message, true);
-});
+api.on('job:progress', (data) => handleJobEvent('progress', data));
+api.on('job:done', (data) => handleJobEvent('done', data));
+api.on('job:failed', (data) => handleJobEvent('failed', data));
 
 /* Mode tabs (Downloader | Converter) */
 (function initModeTabs() {
@@ -577,7 +793,7 @@ api.on('job:failed', ({ id, message }) => {
       else panel.setAttribute('hidden', 'until-found');
     }
     if (els.windowFormats) {
-      els.windowFormats.textContent = mode === 'converter' ? 'LOCAL · ALL FORMATS' : 'MP4 · MP3';
+      els.windowFormats.textContent = mode === 'converter' ? 'LOCAL · ALL FORMATS' : 'MP4 · MP3 · IMG';
     }
     if (els.pipeline) els.pipeline.hidden = mode !== 'downloader';
     if (els.convertPipeline) els.convertPipeline.hidden = mode !== 'converter';
@@ -2004,7 +2220,9 @@ els.theme.addEventListener('click', () => {
   const nodes = [...stage.querySelectorAll('.source-node')];
   const hubBadge = els.pipelineHub?.querySelector('.hub-badge');
   const deviceBadge = els.pipelineDevice?.querySelector('.device-badge');
-  const portFractions = [0.22, 0.40, 0.60, 0.78];
+  const portFractions = nodes.map((_, i) =>
+    nodes.length <= 1 ? 0.5 : 0.14 + (0.72 * i) / (nodes.length - 1)
+  );
 
   const makeSvg = (tag, attrs = {}) => {
     const el = document.createElementNS(SVG_NS, tag);
@@ -2085,8 +2303,10 @@ els.theme.addEventListener('click', () => {
     outArrow.setAttribute('d', arrowD);
   }
 
-  /* Synchronized WAAPI pulse + receive-breathing engine */
-  const order = [0, 2, 1, 3]; // YouTube -> TikTok -> Facebook -> Instagram
+  /* Synchronized WAAPI pulse + receive-breathing engine across all platform nodes */
+  const order = nodes.length === 7
+    ? [0, 3, 1, 5, 2, 6, 4] // YouTube -> Pinterest -> X -> Instagram -> Threads -> Facebook -> TikTok
+    : nodes.map((_, i) => i);
   let step = 0;
   let loopTimer = null;
 
