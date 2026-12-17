@@ -1498,6 +1498,7 @@ progress.batch-progress:indeterminate {
 /* Post-Save Actions */
 .after {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 10px;
   opacity: 1;
@@ -1527,6 +1528,16 @@ progress.batch-progress:indeterminate {
   border-color: var(--line-strong);
   background: var(--chrome);
   transform: translateY(-1px);
+}
+
+.subtle-btn:disabled {
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.subtle-btn.is-copied {
+  color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 45%, var(--line));
 }
 
 /* Bottom Recent Strip inside Window Frame */

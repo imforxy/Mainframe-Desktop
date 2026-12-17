@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('mainframe', {
   cancel: (id) => ipcRenderer.invoke('job:cancel', id),
   openFile: (id) => ipcRenderer.invoke('job:open-file', id),
   openFolder: (id) => ipcRenderer.invoke('job:open-folder', id),
+  copyFile: (id) => ipcRenderer.invoke('job:copy-file', id),
   getPathForFile: (file) => webUtils.getPathForFile(file),
   chooseConvertFile: () => ipcRenderer.invoke('convert:choose-file'),
   chooseConvertFiles: () => ipcRenderer.invoke('convert:choose-files'),

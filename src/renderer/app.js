@@ -49,6 +49,7 @@ const els = {
   convertAfter: $('#convert-after'),
   convertOpenFile: $('#convert-open-file'),
   convertOpenFolder: $('#convert-open-folder'),
+  convertCopyFile: $('#convert-copy-file'),
   convertBatchCard: $('#convert-batch-card'),
   batchTitle: $('#batch-title'),
   batchSummary: $('#batch-summary'),
@@ -95,6 +96,7 @@ const els = {
   after: $('#after'),
   openFile: $('#open-file'),
   openFolder: $('#open-folder'),
+  copyFile: $('#copy-file'),
   recentSection: $('#recent-section'),
   recent: $('#recent'),
   theme: $('#theme'),
@@ -663,8 +665,54 @@ els.cancel.addEventListener('click', () => {
   setStatus('Ready');
 });
 
+function resetCopyButton(btn) {
+  if (!btn) return;
+  if (btn._copyTimer) {
+    clearTimeout(btn._copyTimer);
+    btn._copyTimer = null;
+  }
+  btn.disabled = false;
+  btn.classList.remove('is-copied');
+  const copyIcon = btn.querySelector('.copy-icon');
+  const checkIcon = btn.querySelector('.check-icon');
+  const label = btn.querySelector('.btn-label');
+  if (copyIcon) copyIcon.hidden = false;
+  if (checkIcon) checkIcon.hidden = true;
+  if (label) label.textContent = 'Copy file';
+}
+
+async function handleCopyFile(btn, savedId, onError) {
+  if (!btn || !savedId || btn.disabled) return;
+  if (btn._copyTimer) {
+    clearTimeout(btn._copyTimer);
+    btn._copyTimer = null;
+  }
+  btn.disabled = true;
+  try {
+    const res = await api.copyFile(savedId);
+    if (!res?.ok) {
+      resetCopyButton(btn);
+      if (onError) onError(res?.error || 'Could not copy file to clipboard.');
+      return;
+    }
+    btn.disabled = false;
+    btn.classList.add('is-copied');
+    const copyIcon = btn.querySelector('.copy-icon');
+    const checkIcon = btn.querySelector('.check-icon');
+    const label = btn.querySelector('.btn-label');
+    if (copyIcon) copyIcon.hidden = true;
+    if (checkIcon) checkIcon.hidden = false;
+    if (label) label.textContent = res.count > 1 ? `Copied ${res.count} files` : 'Copied!';
+    btn._copyTimer = setTimeout(() => resetCopyButton(btn), 1800);
+  } catch {
+    resetCopyButton(btn);
+    if (onError) onError('Could not copy file to clipboard.');
+  }
+}
+
 els.openFile.addEventListener('click', () => lastSavedId && api.openFile(lastSavedId));
 els.openFolder.addEventListener('click', () => lastSavedId && api.openFolder(lastSavedId));
+els.copyFile?.addEventListener('click', () => handleCopyFile(els.copyFile, lastSavedId, (msg) => setMessage(msg, true)));
 
 function formatProgressLabels(phase, whole, speed) {
   const speedText = speed ? ` · ${formatSpeed(speed)}` : '';
@@ -750,6 +798,7 @@ function handleJobEvent(type, data) {
     lastSavedId = id;
     setPipelineDownloading(false);
     resetDownloadButton('Save again');
+    resetCopyButton(els.copyFile);
     els.after.hidden = false;
     setWindowStatus('saved', 'Saved');
     setStatus('Saved');
@@ -1890,6 +1939,7 @@ api.on('job:failed', (data) => handleJobEvent('failed', data));
   });
   els.convertOpenFile.addEventListener('click', () => convertSavedId && api.openFile(convertSavedId));
   els.convertOpenFolder.addEventListener('click', () => convertSavedId && api.openFolder(convertSavedId));
+  els.convertCopyFile?.addEventListener('click', () => handleCopyFile(els.convertCopyFile, convertSavedId, (msg) => setConvertMessage(msg, true)));
 
   els.batchAdd?.addEventListener('click', () => chooseFiles(true));
   els.batchClear?.addEventListener('click', clearFile);
@@ -2053,6 +2103,7 @@ api.on('job:failed', (data) => handleJobEvent('failed', data));
     convertSavedId = id;
     setConvertPipelineConverting(false);
     resetConvertButton('Convert again');
+    resetCopyButton(els.convertCopyFile);
     els.convertAfter.hidden = false;
     setWindowStatus('saved', 'Saved', 'converter');
     setConvertRecentStatus('Saved');

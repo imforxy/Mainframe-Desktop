@@ -29,6 +29,7 @@ const ALLOWED_EXTERNAL_URLS = new Set(['https://github.com/imforxy']);
 const jobs = new Map(); // id -> { child, abortController, dir, sender, kind, title, quality, stderr, cancelled, timedOut, timer }
 const convertJobs = new Map(); // id -> { child, dir, sender, outFile, baseName, format, stderr, cancelled, timedOut, timer }
 const saved = new Map(); // id -> absolute path of the saved file
+const savedAll = new Map(); // id -> array of absolute paths for multi-file downloads
 const resolvedCache = new Map(); // resolveId -> cached resolution payload (including _internal)
 const MAX_RESOLVED_CACHE = 40;
 let mainWindow = null;
@@ -772,6 +773,7 @@ function startDirectMediaJob(sender, { cached, title, imageFormat = 'original', 
       if (!validPaths.length) throw new Error('No files were downloaded.');
 
       saved.set(id, validPaths[0]);
+      if (validPaths.length > 1) savedAll.set(id, validPaths);
       const displayName = validPaths.length === 1
         ? path.basename(validPaths[0])
         : `${validPaths.length} files (${path.basename(validPaths[0])} + ${validPaths.length - 1} more)`;
@@ -1022,6 +1024,53 @@ ipcMain.handle('job:start', async (e, opts = {}) => {
 
 ipcMain.handle('job:cancel', (_e, id) => cancelJob(id));
 
+function copyFilesToClipboard(filePaths) {
+  const existing = filePaths.filter((p) => typeof p === 'string' && p && fs.existsSync(p));
+  if (!existing.length) {
+    return Promise.resolve({ ok: false, error: 'File no longer exists.' });
+  }
+  if (process.platform !== 'win32') {
+    clipboard.writeText(existing[0]);
+    return Promise.resolve({ ok: true, count: 1 });
+  }
+  return new Promise((resolve) => {
+    const ps = [
+      '$ErrorActionPreference = "Stop"',
+      '$ProgressPreference = "SilentlyContinue"',
+      '[Console]::InputEncoding = [System.Text.Encoding]::UTF8',
+      'Add-Type -AssemblyName System.Windows.Forms',
+      '$paths = [Console]::In.ReadToEnd() | ConvertFrom-Json',
+      '$col = New-Object System.Collections.Specialized.StringCollection',
+      'foreach ($p in @($paths)) { if ($p) { [void]$col.Add([string]$p) } }',
+      'if ($col.Count -gt 0) { [System.Windows.Forms.Clipboard]::SetFileDropList($col) }',
+    ].join('\n');
+    const encoded = Buffer.from(ps, 'utf16le').toString('base64');
+    const child = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encoded],
+      { windowsHide: true },
+    );
+    let settled = false;
+    const done = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      killTree(child);
+      done({ ok: false, error: 'Copying file to clipboard timed out.' });
+    }, 10000);
+    child.on('error', () => done({ ok: false, error: 'Could not copy file to clipboard.' }));
+    child.on('close', (code) => {
+      if (code === 0) done({ ok: true, count: existing.length });
+      else done({ ok: false, error: 'Could not copy file to clipboard.' });
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(JSON.stringify(existing), 'utf8');
+  });
+}
+
 ipcMain.handle('job:open-file', (_e, id) => {
   const file = saved.get(id);
   if (file) shell.openPath(file);
@@ -1030,6 +1079,11 @@ ipcMain.handle('job:open-file', (_e, id) => {
 ipcMain.handle('job:open-folder', (_e, id) => {
   const file = saved.get(id);
   if (file) shell.showItemInFolder(file);
+});
+
+ipcMain.handle('job:copy-file', (_e, id) => {
+  const files = savedAll.get(id) || (saved.has(id) ? [saved.get(id)] : []);
+  return copyFilesToClipboard(files);
 });
 
 const CONVERTER_FILE_FILTERS = [
