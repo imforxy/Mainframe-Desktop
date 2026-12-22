@@ -19,7 +19,7 @@ function audioArgs(bitrate) {
 
 function commonArgs(ffmpegPath) {
   return [
-    '--no-playlist', '--no-warnings', '--no-mtime', '--no-color', '--newline', '--progress',
+    '--ignore-config', '--no-playlist', '--no-warnings', '--no-mtime', '--no-color', '--newline', '--progress',
     '--concurrent-fragments', '4', '--retries', '10', '--fragment-retries', '10',
     '--socket-timeout', '20', '--max-filesize', '2G',
     '--progress-template', 'download:dl:%(progress.status)s|%(info.vcodec)s|%(info.acodec)s|%(progress.fragment_index)s|%(progress.fragment_count)s|%(progress._percent_str)s|%(progress.speed)s',
@@ -32,6 +32,19 @@ function bytesFor(format, duration) {
   if (format.filesize) return format.filesize;
   if (format.filesize_approx) return format.filesize_approx;
   return Math.round((format.tbr || format.vbr || format.abr || 0) * 125 * duration);
+}
+
+function formatSourceName(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const lower = s.toLowerCase();
+  if (lower === 'twitter' || lower.startsWith('twitter:')) return 'X';
+  if (lower === 'pinterest' || lower === 'pinterestcollection') return 'Pinterest';
+  if (lower === 'youtube') return 'YouTube';
+  if (lower === 'tiktok') return 'TikTok';
+  if (lower.startsWith('instagram')) return 'Instagram';
+  if (lower.startsWith('facebook')) return 'Facebook';
+  return s;
 }
 
 function summarize(info) {
@@ -67,11 +80,12 @@ function summarize(info) {
   const audioSizes = Object.fromEntries(AUDIO_BITRATES.map((b) => [String(b), Math.round(b * 125 * duration)]));
 
   return {
+    mediaType: 'video',
     title: info.title || 'Untitled',
     author: info.uploader || info.channel || '',
     duration,
     thumbnail: info.thumbnail || '',
-    source: info.extractor_key || info.extractor || '',
+    source: formatSourceName(info.extractor_key || info.extractor || ''),
     qualities: heights.map((h) => ({ value: `${h}p`, label: TIER_LABELS[h] ? `${h}p (${TIER_LABELS[h]})` : `${h}p` })),
     defaultQuality: heights.includes(1080) ? '1080p' : `${heights[0]}p`,
     bitrates: AUDIO_BITRATES.map(String),
@@ -179,14 +193,20 @@ function errorFromStderr(stderr) {
   return last ? last.slice(last.indexOf('ERROR:') + 6).trim().slice(0, 300) : '';
 }
 
+const WINDOWS_RESERVED_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+
 function sanitizeFilename(name) {
-  const cleaned = String(name)
+  let cleaned = String(name)
     .replace(/[\\/:*?"<>|\r\n\x00-\x1f]/g, '_')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/[. ]+$/, '')
     .slice(0, 120);
-  return cleaned || 'download';
+  if (!cleaned) return 'download';
+  if (WINDOWS_RESERVED_RE.test(cleaned)) {
+    cleaned = `_${cleaned}`.slice(0, 120);
+  }
+  return cleaned;
 }
 
 module.exports = {

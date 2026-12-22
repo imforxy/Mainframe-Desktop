@@ -85,7 +85,9 @@ async function ensureElectronInstalled() {
       });
       const distDir = path.join(electronDir, 'dist');
       await mkdir(distDir, { recursive: true });
-      const tarRes = spawnSync('tar', ['-xf', zipPath, '-C', distDir], { stdio: 'inherit' });
+      const systemRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
+      const tarExe = path.join(systemRoot, 'System32', 'tar.exe');
+      const tarRes = spawnSync(tarExe, ['-xf', zipPath, '-C', distDir], { stdio: 'inherit' });
       if (tarRes.status === 0 && fs.existsSync(path.join(distDir, 'electron.exe'))) {
         await writeFile(pathTxt, 'electron.exe', 'utf8');
       }
@@ -106,7 +108,7 @@ async function downloadYtDlp(destPath) {
       const response = await fetch(YTDLP_URL, {
         redirect: 'follow',
         signal: controller.signal,
-        headers: { 'User-Agent': 'Mainframe-Desktop-Build/1.0' },
+        headers: { 'User-Agent': 'Mainframe-Desktop-Build/2.1' },
       });
       if (!response.ok) {
         throw new Error(`yt-dlp download failed: HTTP ${response.status} ${response.statusText}`);

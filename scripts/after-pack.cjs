@@ -12,6 +12,16 @@ function assertPackagedBinary(binPath, minBytes, label) {
   if (!stat.isFile() || stat.size < minBytes) {
     throw new Error(`Bundled ${label} in packaged output looks invalid (${stat.size} bytes): ${binPath}`);
   }
+  const fd = fs.openSync(binPath, 'r');
+  try {
+    const header = Buffer.alloc(2);
+    fs.readSync(fd, header, 0, 2, 0);
+    if (header[0] !== 0x4d || header[1] !== 0x5a) {
+      throw new Error(`Bundled ${label} in packaged output is not a valid PE executable: ${binPath}`);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 exports.default = async function afterPack(context) {
@@ -55,11 +65,13 @@ exports.default = async function afterPack(context) {
   }
 
   // Update PE version metadata so Task Manager & Properties show Mainframe
+  let embeddedVersion = version;
   const viList = ResEdit.Resource.VersionInfo.fromEntries(res.entries);
   if (viList.length > 0) {
     const vi = viList[0];
     const parts = version.split('.').map((n) => parseInt(n, 10) || 0);
     while (parts.length < 4) parts.push(0);
+    embeddedVersion = parts.slice(0, 4).join('.');
     const lang = vi.getAllLanguagesForStringValues()[0] || { lang: 1033, codepage: 1200 };
     vi.setFileVersion(parts[0], parts[1], parts[2], parts[3], lang.lang);
     vi.setProductVersion(parts[0], parts[1], parts[2], parts[3], lang.lang);
@@ -79,5 +91,5 @@ exports.default = async function afterPack(context) {
   const tmpPath = `${exePath}.tmp`;
   fs.writeFileSync(tmpPath, newBuf);
   fs.renameSync(tmpPath, exePath);
-  console.log(`  • verified bundled yt-dlp/ffmpeg & embedded blue icon into ${path.basename(exePath)}`);
+  console.log(`  • verified bundled yt-dlp/ffmpeg & embedded blue icon + v${embeddedVersion} metadata into ${path.basename(exePath)}`);
 };

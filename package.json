@@ -1,7 +1,7 @@
 {
   "name": "mainframe",
-  "version": "1.0.0",
-  "description": "Local Windows media downloader and universal file converter powered by Electron, yt-dlp, and FFmpeg",
+  "version": "2.1.0",
+  "description": "Local Windows media downloader, universal file converter, compressor, trimmer, and PDF toolkit powered by Electron, yt-dlp, and FFmpeg",
   "author": "FORXY",
   "homepage": "https://github.com/imforxy/Mainframe-Desktop#readme",
   "repository": {
@@ -34,6 +34,8 @@
     },
     "files": [
       "src/**/*",
+      "!src/app/**",
+      "!src/components/**",
       "package.json"
     ],
     "extraResources": [
@@ -92,6 +94,7 @@
     "js-yaml": "^5.6.0",
     "mammoth": "^1.13.1",
     "marked": "^18.4.1",
+    "pdf-lib": "^1.17.1",
     "pdf-parse": "^1.1.1",
     "turndown": "^7.2.5"
   },
