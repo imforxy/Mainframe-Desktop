@@ -185,6 +185,7 @@ function buildFfmpegArgs(inputPath, outputPath, format, quality, probe) {
     '-hide_banner',
     '-loglevel', 'error',
     '-y',
+    '-protocol_whitelist', 'file,pipe',
     '-i', inputPath,
   ];
 

@@ -14,6 +14,145 @@ async function markedParse(md) {
   return fn(md);
 }
 const DOCUMENT_EXTS = ['pdf', 'docx', 'md', 'markdown', 'html', 'htm', 'txt'];
+const MAX_DOCUMENT_BYTES = 50 * 1024 * 1024; // 50 MB guard before readFileSync
+
+const URL_ATTRS = new Set([
+  'href', 'src', 'xlink:href', 'action', 'poster', 'data',
+  'background', 'cite', 'codebase', 'longdesc', 'usemap',
+]);
+const DATA_IMAGE_ATTRS = new Set(['src', 'poster']);
+const SAFE_DATA_IMAGE_RE = /^data:image\/(png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon);base64,/i;
+
+function assertDocumentSize(filePath) {
+  const stat = fs.statSync(filePath);
+  if (stat.size > MAX_DOCUMENT_BYTES) {
+    throw new Error('Document file is too large to process (maximum 50 MB).');
+  }
+}
+
+function decodeHtmlEntitiesForSchemeCheck(value) {
+  return String(value || '')
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);?/g, (_, dec) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&colon;/gi, ':')
+    .replace(/&tab;/gi, '\t')
+    .replace(/&newline;/gi, '\n')
+    .replace(/&amp;/gi, '&');
+}
+
+function isSafeHtmlUrl(rawUrl, attrName) {
+  const decoded = decodeHtmlEntitiesForSchemeCheck(rawUrl)
+    .replace(/[\u0000-\u0020]+/g, '')
+    .trim();
+  if (!decoded) return true;
+  // Block UNC paths and protocol-relative URLs (which resolve to file://host on file:// pages)
+  if (decoded.startsWith('//') || decoded.startsWith('\\\\')) return false;
+  if (/^(javascript|vbscript|file|filesystem|blob):/i.test(decoded)) return false;
+  if (/^data:/i.test(decoded)) {
+    return DATA_IMAGE_ATTRS.has(attrName) && SAFE_DATA_IMAGE_RE.test(decoded);
+  }
+  // Allow fragment links, relative paths without a scheme, and standard http/https/mailto
+  const schemeMatch = /^([a-z][a-z0-9+.-]*):/i.exec(decoded);
+  if (!schemeMatch) return true;
+  const scheme = schemeMatch[1].toLowerCase();
+  return scheme === 'http' || scheme === 'https' || scheme === 'mailto';
+}
+
+function sanitizeCssText(css) {
+  return String(css || '')
+    .replace(/@import\b[^;}\n]*(?:;|$)/gi, '')
+    .replace(/expression\s*\([^)]*\)/gi, '')
+    .replace(/url\s*\(\s*(['"]?)([\s\S]*?)\1\s*\)/gi, (full, _q, target) => {
+      const cleaned = decodeHtmlEntitiesForSchemeCheck(target).replace(/[\u0000-\u0020]+/g, '').trim();
+      if (SAFE_DATA_IMAGE_RE.test(cleaned)) return full;
+      return 'none';
+    })
+    .replace(/(?:javascript|vbscript|file)\s*:/gi, '');
+}
+
+function sanitizeTagAttributes(attrString) {
+  if (!attrString || !attrString.trim()) return '';
+  const attrRe = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  const kept = [];
+  let m;
+  while ((m = attrRe.exec(attrString)) !== null) {
+    const rawName = m[1];
+    const name = rawName.toLowerCase();
+    const hasValue = m[2] !== undefined || m[3] !== undefined || m[4] !== undefined;
+    const rawVal = m[2] ?? m[3] ?? m[4] ?? '';
+
+    // Strip all inline event handlers (on*) and dangerous embedding/navigation attributes
+    if (name.startsWith('on') || name === 'srcdoc' || name === 'formaction' || name === 'dynsrc' || name === 'lowsrc') {
+      continue;
+    }
+
+    if (URL_ATTRS.has(name)) {
+      if (!isSafeHtmlUrl(rawVal, name)) continue;
+    }
+
+    if (name === 'srcset') {
+      const safeCandidates = rawVal
+        .split(',')
+        .map((part) => part.trim())
+        .filter((part) => {
+          const urlPart = part.split(/\s+/)[0] || '';
+          return urlPart && isSafeHtmlUrl(urlPart, 'src');
+        });
+      if (!safeCandidates.length) continue;
+      kept.push(`${rawName}="${escapeHtml(safeCandidates.join(', '))}"`);
+      continue;
+    }
+
+    if (name === 'style') {
+      const cleanedStyle = sanitizeCssText(rawVal).trim();
+      if (!cleanedStyle) continue;
+      kept.push(`${rawName}="${escapeHtml(cleanedStyle)}"`);
+      continue;
+    }
+
+    if (hasValue) {
+      kept.push(`${rawName}="${escapeHtml(rawVal)}"`);
+    } else {
+      kept.push(rawName);
+    }
+  }
+  return kept.length ? ` ${kept.join(' ')}` : '';
+}
+
+function sanitizeHtml(html) {
+  let out = String(html || '');
+  // Run multiple passes to defeat nested-tag reconstruction (e.g. <scr<script>ipt>)
+  for (let pass = 0; pass < 5; pass++) {
+    const prev = out;
+    // Strip HTML comments (prevents conditional comment/parser differentials)
+    out = out.replace(/<!--[\s\S]*?-->/g, '');
+    // Strip paired dangerous elements and their bodies
+    out = out.replace(/<(script|iframe|object|embed|applet|frameset|frame|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+    // Strip remaining void/standalone/unclosed dangerous tags (base, link, unclosed script/iframe/object/embed/etc.)
+    out = out.replace(/<\/?(script|iframe|object|embed|applet|frameset|frame|template|base|link)\b[^>]*\/?>/gi, '');
+    // Strip <meta> tags with http-equiv (refresh, csp, set-cookie, etc.)
+    out = out.replace(/<meta\b[^>]*http-equiv\b[^>]*\/?>/gi, '');
+    if (out === prev) break;
+  }
+
+  // Sanitize inline <style> blocks
+  out = out.replace(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi, (_, css) => `<style>${sanitizeCssText(css)}</style>`);
+
+  // Sanitize attributes on all remaining opening tags
+  out = out.replace(/<([a-z][a-z0-9:-]*)(\s[^<>]*?)?(\s*\/?)>/gi, (full, tag, attrs, selfClose) => {
+    if (!attrs) return full;
+    const cleanAttrs = sanitizeTagAttributes(attrs);
+    return `<${tag}${cleanAttrs}${selfClose}>`;
+  });
+
+  return out;
+}
 
 function escapeHtml(str) {
   return String(str)
@@ -163,6 +302,7 @@ function markdownToDocxParagraphs(mdText) {
 }
 
 async function extractDocument(filePath, ext) {
+  assertDocumentSize(filePath);
   const baseName = path.basename(filePath, path.extname(filePath));
   const td = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' });
 
@@ -189,7 +329,7 @@ async function extractDocument(filePath, ext) {
       mammoth.convertToHtml({ buffer: buf }),
       mammoth.extractRawText({ buffer: buf }),
     ]);
-    const htmlBody = htmlRes.value || '';
+    const htmlBody = sanitizeHtml(htmlRes.value || '');
     const text = (textRes.value || '').trim();
     const markdown = td.turndown(htmlBody);
     return {
@@ -204,7 +344,7 @@ async function extractDocument(filePath, ext) {
 
   if (ext === 'md' || ext === 'markdown') {
     const markdown = fs.readFileSync(filePath, 'utf8');
-    const htmlBody = await markedParse(markdown);
+    const htmlBody = sanitizeHtml(await markedParse(markdown));
     const text = stripHtmlToText(htmlBody);
     return {
       title: baseName,
@@ -218,11 +358,12 @@ async function extractDocument(filePath, ext) {
 
   if (ext === 'html' || ext === 'htm') {
     const rawHtml = fs.readFileSync(filePath, 'utf8');
-    const bodyMatch = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(rawHtml);
-    const htmlBody = bodyMatch ? bodyMatch[1] : rawHtml;
+    const sanitizedFull = sanitizeHtml(rawHtml);
+    const bodyMatch = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(sanitizedFull);
+    const htmlBody = sanitizeHtml(bodyMatch ? bodyMatch[1] : sanitizedFull);
     const text = stripHtmlToText(htmlBody);
     const markdown = td.turndown(htmlBody);
-    const fullHtml = /<html[\s>]/i.test(rawHtml) ? rawHtml : wrapStyledHtml(htmlBody, baseName);
+    const fullHtml = /<html[\s>]/i.test(sanitizedFull) ? sanitizedFull : wrapStyledHtml(htmlBody, baseName);
     return {
       title: baseName,
       pages: 0,
@@ -327,6 +468,7 @@ async function convertDocument({ inputPath, outputPath, format, quality, onProgr
 
 module.exports = {
   DOCUMENT_EXTS,
+  sanitizeHtml,
   probeDocument,
   convertDocument,
 };

@@ -6,6 +6,20 @@ const { XMLParser, XMLBuilder } = require('fast-xml-parser');
 const { htmlToPdfBuffer } = require('./render-win');
 
 const DATA_EXTS = ['xlsx', 'csv', 'tsv', 'json', 'yaml', 'yml', 'xml'];
+const MAX_DATA_BYTES = 50 * 1024 * 1024; // 50 MB guard before readFileSync
+const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
+
+function assertDataFileSize(filePath) {
+  const stat = fs.statSync(filePath);
+  if (stat.size > MAX_DATA_BYTES) {
+    throw new Error('Data file is too large to process (maximum 50 MB).');
+  }
+}
+
+function neutralizeSpreadsheetString(str) {
+  if (typeof str !== 'string' || !str.length) return str;
+  return FORMULA_PREFIX_RE.test(str) ? `'${str}` : str;
+}
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -64,7 +78,7 @@ function rowsToObjects(rows) {
   if (!rows.length) return [];
   const headers = rows[0].map((h, i) => String(h || '').trim() || `column_${i + 1}`);
   return rows.slice(1).map((r) => {
-    const obj = {};
+    const obj = Object.create(null);
     headers.forEach((key, idx) => {
       obj[key] = r[idx] ?? '';
     });
@@ -74,7 +88,10 @@ function rowsToObjects(rows) {
 
 function serializeCsv(rows) {
   const encodeCell = (val) => {
-    const s = val == null ? '' : typeof val === 'object' ? JSON.stringify(val) : String(val);
+    let s = val == null ? '' : typeof val === 'object' ? JSON.stringify(val) : String(val);
+    if (typeof val !== 'number' && typeof val !== 'boolean') {
+      s = neutralizeSpreadsheetString(s);
+    }
     return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   return rows.map((r) => r.map(encodeCell).join(',')).join('\r\n');
@@ -134,6 +151,7 @@ function cellValueToPrimitive(val) {
 }
 
 async function parseDataFile(filePath, ext) {
+  assertDataFileSize(filePath);
   if (ext === 'xlsx') {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.readFile(filePath);
@@ -170,7 +188,11 @@ async function parseDataFile(filePath, ext) {
   }
 
   if (ext === 'xml') {
-    const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_' });
+    const parser = new XMLParser({
+      ignoreAttributes: false,
+      attributeNamePrefix: '@_',
+      processEntities: { maxTotalExpansions: 1000 },
+    });
     const data = parser.parse(raw);
     return { tabular: false, rows: dataToRows(data), data };
   }
@@ -260,7 +282,10 @@ async function convertData({ inputPath, outputPath, format, quality, onProgress 
       if (trackRows) onProgress?.(0, 'writing-rows');
       else onProgress?.(null, 'writing');
       for (let i = 0; i < total; i++) {
-        ws.addRow(parsed.rows[i]);
+        const safeRow = parsed.rows[i].map((cell) => (
+          typeof cell === 'string' ? neutralizeSpreadsheetString(cell) : cell
+        ));
+        ws.addRow(safeRow);
         if (trackRows && (i + 1) % 250 === 0) {
           onProgress?.(Math.min(95, Math.round(((i + 1) / total) * 95)), 'writing-rows');
           await yieldTick();
@@ -310,7 +335,7 @@ async function convertData({ inputPath, outputPath, format, quality, onProgress 
       const sanitizeKeys = (val) => {
         if (Array.isArray(val)) return val.map(sanitizeKeys);
         if (val && typeof val === 'object') {
-          const out = {};
+          const out = Object.create(null);
           for (const [k, v] of Object.entries(val)) {
             out[k.startsWith('@_') ? `@_${safeTag(k.slice(2))}` : safeTag(k)] = sanitizeKeys(v);
           }

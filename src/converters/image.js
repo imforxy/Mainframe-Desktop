@@ -45,9 +45,10 @@ function packIco(entries) {
   return Buffer.concat([header, dir, ...entries.map((e) => e.png)]);
 }
 
-function runFfmpeg(ffmpegPath, args) {
+function runFfmpeg(ffmpegPath, args, { onSpawn } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(ffmpegPath, args, { windowsHide: true });
+    if (onSpawn) onSpawn(child);
     let stderr = '';
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (c) => { stderr += c; });
@@ -59,12 +60,16 @@ function runFfmpeg(ffmpegPath, args) {
   });
 }
 
-async function toReadableDataUrl(filePath, ext, ffmpegPath) {
+async function toReadableDataUrl(filePath, ext, ffmpegPath, { onSpawn } = {}) {
   if (ext === 'tif' || ext === 'tiff') {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mainframe-tiff-'));
     const tmpPng = path.join(tmpDir, 'decoded.png');
     try {
-      await runFfmpeg(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-y', '-i', filePath, '-frames:v', '1', tmpPng]);
+      await runFfmpeg(
+        ffmpegPath,
+        ['-hide_banner', '-loglevel', 'error', '-y', '-protocol_whitelist', 'file,pipe', '-i', filePath, '-frames:v', '1', tmpPng],
+        { onSpawn },
+      );
       const buf = fs.readFileSync(tmpPng);
       return `data:image/png;base64,${buf.toString('base64')}`;
     } finally {
@@ -76,12 +81,12 @@ async function toReadableDataUrl(filePath, ext, ffmpegPath) {
   return `data:${mime};base64,${buf.toString('base64')}`;
 }
 
-async function probeImage(filePath, sizeBytes, ffmpegPath) {
+async function probeImage(filePath, sizeBytes, ffmpegPath, existingWin = null) {
   const ext = path.extname(filePath).replace(/^\./, '').toLowerCase();
   const baseName = path.basename(filePath, path.extname(filePath));
   const dataUrl = await toReadableDataUrl(filePath, ext, ffmpegPath);
 
-  const probe = await withCanvasWindow((win) => win.webContents.executeJavaScript(`(async () => {
+  const runProbe = (win) => win.webContents.executeJavaScript(`(async () => {
     const img = new Image();
     await new Promise((resolve, reject) => {
       img.onload = resolve;
@@ -108,7 +113,9 @@ async function probeImage(filePath, sizeBytes, ffmpegPath) {
       previewUrl = c.toDataURL('image/webp', 0.84);
     } catch {}
     return { width, height, previewUrl };
-  })()`));
+  })()`);
+
+  const probe = existingWin ? await runProbe(existingWin) : await withCanvasWindow(runProbe);
 
   return {
     family: 'image',
@@ -128,10 +135,12 @@ async function probeImage(filePath, sizeBytes, ffmpegPath) {
   };
 }
 
-async function convertImage({ inputPath, outputPath, format, quality, maxSize = 0, ffmpegPath, onProgress }) {
+async function convertImage({ inputPath, outputPath, format, quality, maxSize = 0, ffmpegPath, onProgress, onSpawn, isCancelled }) {
+  if (isCancelled?.()) return;
   const ext = path.extname(inputPath).replace(/^\./, '').toLowerCase();
   onProgress?.(null, 'decoding');
-  const dataUrl = await toReadableDataUrl(inputPath, ext, ffmpegPath);
+  const dataUrl = await toReadableDataUrl(inputPath, ext, ffmpegPath, { onSpawn });
+  if (isCancelled?.()) return;
 
   if (format === 'pdf') {
     onProgress?.(null, 'rendering-pdf');
@@ -149,6 +158,7 @@ async function convertImage({ inputPath, outputPath, format, quality, maxSize = 
 <body><img src="${dataUrl}" alt=""></body>
 </html>`;
     const pdfBuf = await htmlToPdfBuffer(html, { pageSize: quality === 'letter' ? 'Letter' : 'A4', margins: 'none' });
+    if (isCancelled?.()) return;
     fs.writeFileSync(outputPath, pdfBuf);
     return;
   }
@@ -168,6 +178,7 @@ async function convertImage({ inputPath, outputPath, format, quality, maxSize = 
       })()`);
       const out = [];
       for (let i = 0; i < sizes.length; i++) {
+        if (isCancelled?.()) return out;
         const size = sizes[i];
         const b64 = await win.webContents.executeJavaScript(`(() => {
           const img = window.__mfImg;
@@ -192,6 +203,7 @@ async function convertImage({ inputPath, outputPath, format, quality, maxSize = 
       }
       return out;
     });
+    if (isCancelled?.()) return;
     fs.writeFileSync(outputPath, packIco(entries));
     return;
   }
@@ -240,6 +252,7 @@ async function convertImage({ inputPath, outputPath, format, quality, maxSize = 
   })()`));
 
   const buf = Buffer.from(b64, 'base64');
+  if (isCancelled?.()) return;
 
   if (!needsFfmpegEncode) {
     fs.writeFileSync(outputPath, buf);
@@ -251,12 +264,18 @@ async function convertImage({ inputPath, outputPath, format, quality, maxSize = 
   const tmpPng = `${outputPath}.src.png`;
   fs.writeFileSync(tmpPng, buf);
   try {
+    if (isCancelled?.()) return;
     if (format === 'bmp') {
-      await runFfmpeg(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-y', '-i', tmpPng, '-frames:v', '1', outputPath]);
+      await runFfmpeg(
+        ffmpegPath,
+        ['-hide_banner', '-loglevel', 'error', '-y', '-protocol_whitelist', 'file,pipe', '-i', tmpPng, '-frames:v', '1', outputPath],
+        { onSpawn },
+      );
     } else if (format === 'avif') {
       const crf = { high: '24', balanced: '32', small: '42' }[quality] || '32';
       await runFfmpeg(ffmpegPath, [
         '-hide_banner', '-loglevel', 'error', '-y',
+        '-protocol_whitelist', 'file,pipe',
         '-i', tmpPng,
         '-frames:v', '1',
         '-vf', 'scale=max(2\\,trunc(iw/2)*2):max(2\\,trunc(ih/2)*2)',
@@ -267,7 +286,7 @@ async function convertImage({ inputPath, outputPath, format, quality, maxSize = 
         '-cpu-used', '6',
         '-pix_fmt', 'yuv420p',
         outputPath,
-      ]);
+      ], { onSpawn });
     }
   } finally {
     try { fs.rmSync(tmpPng, { force: true }); } catch {}

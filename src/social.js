@@ -4,6 +4,8 @@ const ytdlp = require('./ytdlp');
 
 const CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const IMAGE_FORMATS = ['original', 'png', 'jpg', 'webp'];
+const ALLOWED_IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'bmp']);
+const ALLOWED_VIDEO_EXTS = new Set(['mp4', 'webm']);
 const DIRECT_IMAGE_EXT_RE = /\.(jpe?g|png|webp|gif|avif|bmp)$/i;
 
 const HOST_PATTERNS = {
@@ -49,40 +51,129 @@ function cleanTitle(raw, fallback) {
   return cleaned.length > 110 ? `${cleaned.slice(0, 107).trim()}...` : cleaned;
 }
 
-function extFromUrl(rawUrl, fallback = 'jpg') {
+function sanitizeMediaExt(rawExt, kind = 'image', fallback = null) {
+  const isVideo = kind === 'video';
+  const allow = isVideo ? ALLOWED_VIDEO_EXTS : ALLOWED_IMAGE_EXTS;
+  const defaultExt = isVideo ? 'mp4' : 'jpg';
+  const norm = (val) => {
+    const lower = String(val || '').replace(/^\./, '').toLowerCase();
+    return lower === 'jpeg' ? 'jpg' : lower;
+  };
+  const candidate = norm(rawExt);
+  if (candidate && allow.has(candidate)) return candidate;
+  const fb = norm(fallback);
+  if (fb && allow.has(fb)) return fb;
+  return defaultExt;
+}
+
+function extFromUrl(rawUrl, fallback = 'jpg', kind = null) {
+  const inferredKind = kind || (ALLOWED_VIDEO_EXTS.has(String(fallback || '').toLowerCase()) ? 'video' : 'image');
+  const allow = inferredKind === 'video' ? ALLOWED_VIDEO_EXTS : ALLOWED_IMAGE_EXTS;
+  const safeFallback = sanitizeMediaExt(fallback, inferredKind);
   try {
     const u = new URL(rawUrl);
     const fmt = u.searchParams.get('format');
     if (fmt && /^[a-z0-9]{2,5}$/i.test(fmt)) {
       const lower = fmt.toLowerCase();
-      return lower === 'jpeg' ? 'jpg' : lower;
+      if (allow.has(lower)) return lower === 'jpeg' ? 'jpg' : lower;
     }
     const m = u.pathname.match(/\.([a-z0-9]{2,5})$/i);
     if (m) {
       const lower = m[1].toLowerCase();
-      return lower === 'jpeg' ? 'jpg' : lower;
+      if (allow.has(lower)) return lower === 'jpeg' ? 'jpg' : lower;
     }
   } catch {}
-  return fallback;
+  return safeFallback;
 }
 
-function extFromContentType(ct, fallback = 'jpg') {
-  const lower = String(ct || '').toLowerCase();
-  if (lower.includes('image/png')) return 'png';
-  if (lower.includes('image/webp')) return 'webp';
-  if (lower.includes('image/gif')) return 'gif';
-  if (lower.includes('image/avif')) return 'avif';
-  if (lower.includes('image/jpeg') || lower.includes('image/jpg')) return 'jpg';
-  if (lower.includes('video/mp4')) return 'mp4';
-  if (lower.includes('video/webm')) return 'webm';
-  return fallback;
+function strictExtFromContentType(ct, kind = null) {
+  const lower = String(ct || '').split(';')[0].trim().toLowerCase();
+  if (!lower) return '';
+  let ext = '';
+  if (lower === 'image/png') ext = 'png';
+  else if (lower === 'image/webp') ext = 'webp';
+  else if (lower === 'image/gif') ext = 'gif';
+  else if (lower === 'image/avif') ext = 'avif';
+  else if (lower === 'image/bmp' || lower === 'image/x-ms-bmp') ext = 'bmp';
+  else if (lower === 'image/jpeg' || lower === 'image/jpg') ext = 'jpg';
+  else if (lower === 'video/mp4') ext = 'mp4';
+  else if (lower === 'video/webm') ext = 'webm';
+  if (!ext) return '';
+  if (kind === 'image' && !ALLOWED_IMAGE_EXTS.has(ext)) return '';
+  if (kind === 'video' && !ALLOWED_VIDEO_EXTS.has(ext)) return '';
+  return ext;
+}
+
+function extFromContentType(ct, fallback = 'jpg', kind = null) {
+  const inferredKind = kind || (ALLOWED_VIDEO_EXTS.has(String(fallback || '').toLowerCase()) ? 'video' : 'image');
+  const strict = strictExtFromContentType(ct, inferredKind);
+  if (strict) return strict;
+  return sanitizeMediaExt(fallback, inferredKind);
+}
+
+function detectMediaExtFromMagicBytes(buf, kind = null) {
+  if (!Buffer.isBuffer(buf) || buf.length < 4) return '';
+  let ext = '';
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47
+      && buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a) {
+    ext = 'png';
+  }
+  // JPEG: FF D8 FF
+  else if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    ext = 'jpg';
+  }
+  // GIF: GIF87a or GIF89a
+  else if (buf.length >= 6 && buf.subarray(0, 6).toString('ascii') === 'GIF87a'
+      || (buf.length >= 6 && buf.subarray(0, 6).toString('ascii') === 'GIF89a')) {
+    ext = 'gif';
+  }
+  // WebP: RIFF....WEBP
+  else if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF'
+      && buf.subarray(8, 12).toString('ascii') === 'WEBP') {
+    ext = 'webp';
+  }
+  // BMP: BM
+  else if (buf[0] === 0x42 && buf[1] === 0x4d) {
+    ext = 'bmp';
+  }
+  // WebM / Matroska: 1A 45 DF A3
+  else if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+    ext = 'webm';
+  }
+  // ISO BMFF (AVIF or MP4): ....ftyp
+  else if (buf.length >= 12 && buf.subarray(4, 8).toString('ascii') === 'ftyp') {
+    const brands = buf.subarray(8, Math.min(buf.length, 32)).toString('ascii').toLowerCase();
+    if (brands.includes('avif') || brands.includes('avis')) {
+      ext = 'avif';
+    } else if (/isom|iso2|iso5|iso6|mp41|mp42|avc1|dash|m4v |qt  |msnv|f4v |3gp/.test(brands)) {
+      ext = 'mp4';
+    }
+  }
+  if (!ext) return '';
+  if (kind === 'image' && !ALLOWED_IMAGE_EXTS.has(ext)) return '';
+  if (kind === 'video' && !ALLOWED_VIDEO_EXTS.has(ext)) return '';
+  return ext;
 }
 
 async function safeFetch(rawUrl, { method = 'GET', headers = {}, timeoutMs = 12_000, maxRedirects = 8 } = {}) {
   let current = rawUrl;
+  const initialOrigin = validateUrl(rawUrl).origin;
   for (let hop = 0; hop <= maxRedirects; hop++) {
     const u = validateUrl(current);
     await assertPublicHost(u.hostname);
+    const isSameOrigin = u.origin === initialOrigin;
+    const reqHeaders = isSameOrigin
+      ? {
+          'User-Agent': CHROME_UA,
+          'Accept-Language': 'en-US,en;q=0.9',
+          ...headers,
+        }
+      : {
+          'User-Agent': CHROME_UA,
+          'Accept-Language': 'en-US,en;q=0.9',
+          ...(headers.Accept ? { Accept: headers.Accept } : {}),
+        };
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     let res;
@@ -91,11 +182,7 @@ async function safeFetch(rawUrl, { method = 'GET', headers = {}, timeoutMs = 12_
         method,
         redirect: 'manual',
         signal: controller.signal,
-        headers: {
-          'User-Agent': CHROME_UA,
-          'Accept-Language': 'en-US,en;q=0.9',
-          ...headers,
-        },
+        headers: reqHeaders,
       });
     } finally {
       clearTimeout(timer);
@@ -104,6 +191,7 @@ async function safeFetch(rawUrl, { method = 'GET', headers = {}, timeoutMs = 12_
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get('location');
       if (!loc) return { response: res, finalUrl: u.href };
+      try { await res.body?.cancel(); } catch {}
       current = new URL(loc, u.href).href;
       continue;
     }
@@ -239,12 +327,13 @@ function buildImageOrGalleryResult({
     const key = item.url.split('?')[0] + '|' + item.type;
     if (seen.has(key)) continue;
     seen.add(key);
+    const itemType = item.type === 'video' ? 'video' : 'image';
     deduped.push({
       index: deduped.length,
-      type: item.type === 'video' ? 'video' : 'image',
+      type: itemType,
       url: item.url,
       thumbnail: item.thumbnail || item.url,
-      ext: item.ext || (item.type === 'video' ? 'mp4' : extFromUrl(item.url, 'jpg')),
+      ext: sanitizeMediaExt(item.ext || extFromUrl(item.url, itemType === 'video' ? 'mp4' : 'jpg', itemType), itemType),
       width: Number(item.width) || 0,
       height: Number(item.height) || 0,
       size: Number(item.size) || 0,
@@ -295,7 +384,7 @@ function upgradeTwitterImageUrl(rawUrl) {
     if (u.hostname.endsWith('twimg.com') && u.pathname.includes('/media/')) {
       const m = u.pathname.match(/\.([a-z0-9]+)$/i);
       if (m) {
-        const fmt = m[1].toLowerCase() === 'jpeg' ? 'jpg' : m[1].toLowerCase();
+        const fmt = sanitizeMediaExt(m[1], 'image', 'jpg');
         u.pathname = u.pathname.replace(/\.[a-z0-9]+$/i, '');
         u.searchParams.set('format', fmt);
       } else if (!u.searchParams.get('format')) {
@@ -1018,6 +1107,45 @@ async function finalizeThreadsParsed(parsed, normalizedUrl, { ogDesc, ogTitle, o
   return res;
 }
 
+const ALLOWED_BROWSER_DOMAINS = [
+  'threads.net',
+  'threads.com',
+  'instagram.com',
+  'cdninstagram.com',
+  'fbcdn.net',
+];
+
+function isAllowedBrowserMediaUrl(rawUrl) {
+  try {
+    const u = validateUrl(rawUrl);
+    const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
+    return ALLOWED_BROWSER_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+  } catch {
+    return false;
+  }
+}
+
+function filterBrowserParsedMedia(parsed) {
+  if (!parsed) return null;
+  if (parsed.isSingleVideo) {
+    const variants = (parsed.variants || []).filter((v) => v && isAllowedBrowserMediaUrl(v.url));
+    if (!variants.length) return null;
+    return {
+      ...parsed,
+      thumbnail: isAllowedBrowserMediaUrl(parsed.thumbnail) ? parsed.thumbnail : '',
+      variants,
+    };
+  }
+  const items = (parsed.items || [])
+    .filter((item) => item && isAllowedBrowserMediaUrl(item.url))
+    .map((item) => ({
+      ...item,
+      thumbnail: isAllowedBrowserMediaUrl(item.thumbnail) ? item.thumbnail : item.url,
+    }));
+  if (!items.length) return null;
+  return { ...parsed, items };
+}
+
 async function resolveThreads(urlObj, { browserExtractor = null } = {}) {
   const codeMatch = urlObj.pathname.match(/\/(?:post|t)\/([A-Za-z0-9_-]+)/i);
   const shortcode = codeMatch ? codeMatch[1] : '';
@@ -1127,23 +1255,27 @@ async function resolveThreads(urlObj, { browserExtractor = null } = {}) {
   if (typeof browserExtractor === 'function') {
     const pageData = await browserExtractor(normalizedUrl.href, { platform: 'threads', shortcode });
     if (pageData) {
-      const parsed = parseThreadsJsonScripts(pageData.jsonScripts || [], shortcode);
+      const parsed = filterBrowserParsedMedia(parseThreadsJsonScripts(pageData.jsonScripts || [], shortcode));
       const finalized = await finalizeThreadsParsed(parsed, normalizedUrl, {
         ogDesc: pageData.ogDesc || ogDesc,
         ogTitle: pageData.ogTitle || ogTitle,
-        ogImage: pageData.ogImage || ogImage,
+        ogImage: isAllowedBrowserMediaUrl(pageData.ogImage) ? pageData.ogImage : ogImage,
         userHandle,
       });
       if (finalized) return finalized;
 
-      if (pageData.videos?.length) {
+      const safeVideos = (pageData.videos || []).filter((v) => v && isAllowedBrowserMediaUrl(v.url));
+      if (safeVideos.length) {
+        const poster = isAllowedBrowserMediaUrl(safeVideos[0].poster)
+          ? safeVideos[0].poster
+          : (isAllowedBrowserMediaUrl(pageData.ogImage) ? pageData.ogImage : ogImage);
         const res = buildDirectVideoResult({
           url: normalizedUrl.href,
           source: 'Threads',
           title: pageData.ogDesc || pageData.ogTitle || 'Threads video',
           author: userHandle,
-          thumbnail: pageData.videos[0].poster || pageData.ogImage || ogImage,
-          variants: pageData.videos.map((v) => ({ url: v.url, width: v.width, height: v.height })),
+          thumbnail: poster,
+          variants: safeVideos.map((v) => ({ url: v.url, width: v.width, height: v.height })),
         });
         if (res) return res;
       }
@@ -1217,7 +1349,7 @@ async function resolveInstagramPhotos(urlObj, { browserExtractor = null } = {}) 
     const pageData = await browserExtractor(urlObj.href, { platform: 'instagram', shortcode: code });
     if (pageData) {
       const imgs = (pageData.images || []).filter(
-        (img) => /cdninstagram|fbcdn/i.test(img.url) && !isLikelyProfileAvatar(img.url, img.width, img.height)
+        (img) => img && isAllowedBrowserMediaUrl(img.url) && /cdninstagram|fbcdn/i.test(img.url) && !isLikelyProfileAvatar(img.url, img.width, img.height)
       );
       if (imgs.length) {
         return buildImageOrGalleryResult({
@@ -1243,14 +1375,74 @@ async function resolveInstagramPhotos(urlObj, { browserExtractor = null } = {}) 
 /* ============================================================================
  * 5. Direct Image URL Resolver (copied image links from Pinterest/X/web)
  * ========================================================================== */
+async function probeImageSniff(mediaUrl, extraHeaders = {}) {
+  try {
+    const { response } = await safeFetch(mediaUrl, {
+      method: 'GET',
+      headers: { ...extraHeaders, Range: 'bytes=0-31' },
+      timeoutMs: 4500,
+    });
+    if (!response.ok) return { size: 0, contentType: '', magicExt: '' };
+    const ct = response.headers.get('content-type') || '';
+    const cr = response.headers.get('content-range') || '';
+    const crMatch = cr.match(/\/(\d+)$/);
+    const cl = Number.parseInt(response.headers.get('content-length') || '0', 10);
+    const size = crMatch ? Number.parseInt(crMatch[1], 10) : (Number.isFinite(cl) && cl > 0 ? cl : 0);
+    let magicExt = '';
+    if (response.body) {
+      const reader = response.body.getReader();
+      const chunks = [];
+      let got = 0;
+      try {
+        while (got < 32) {
+          const { done, value } = await reader.read();
+          if (done || !value) break;
+          chunks.push(Buffer.from(value));
+          got += value.length;
+        }
+      } finally {
+        try { await reader.cancel(); } catch {}
+      }
+      if (chunks.length) {
+        magicExt = detectMediaExtFromMagicBytes(Buffer.concat(chunks).subarray(0, 32), 'image');
+      }
+    }
+    return { size: Number.isFinite(size) && size > 0 ? size : 0, contentType: ct, magicExt };
+  } catch {
+    return { size: 0, contentType: '', magicExt: '' };
+  }
+}
+
 async function resolveDirectImage(urlObj) {
   const head = await probeHeadInfo(urlObj.href);
-  if (head.contentType && !head.contentType.toLowerCase().startsWith('image/')) {
-    return null;
+  let verifiedExt = strictExtFromContentType(head.contentType, 'image');
+  let size = head.size;
+
+  // Reject explicitly non-image responses (e.g. text/html, application/octet-stream without sniffing, image/svg+xml)
+  if (head.contentType && !verifiedExt) {
+    const baseMime = head.contentType.split(';')[0].trim().toLowerCase();
+    if (baseMime !== 'application/octet-stream' && baseMime !== 'binary/octet-stream') {
+      return null;
+    }
   }
-  const ext = head.contentType
-    ? extFromContentType(head.contentType, extFromUrl(urlObj.href, 'jpg'))
-    : extFromUrl(urlObj.href, 'jpg');
+
+  // If HEAD failed, omitted Content-Type, or returned generic octet-stream, verify via ranged GET + magic bytes
+  if (!verifiedExt) {
+    const sniff = await probeImageSniff(urlObj.href);
+    if (sniff.size && !size) size = sniff.size;
+    const sniffCtExt = strictExtFromContentType(sniff.contentType, 'image');
+    if (sniff.contentType && !sniffCtExt) {
+      const baseMime = sniff.contentType.split(';')[0].trim().toLowerCase();
+      if (baseMime !== 'application/octet-stream' && baseMime !== 'binary/octet-stream') {
+        return null;
+      }
+    }
+    verifiedExt = sniff.magicExt || sniffCtExt;
+  }
+
+  if (!verifiedExt) return null;
+
+  const ext = sanitizeMediaExt(verifiedExt, 'image', extFromUrl(urlObj.href, 'jpg', 'image'));
   const host = urlObj.hostname.toLowerCase();
   const source = host.includes('pinimg.com') ? 'Pinterest'
     : host.includes('twimg.com') ? 'X'
@@ -1268,7 +1460,7 @@ async function resolveDirectImage(urlObj) {
       url: urlObj.href,
       thumbnail: urlObj.href,
       ext,
-      size: head.size,
+      size,
     }],
   });
 }
@@ -1287,10 +1479,15 @@ async function resolveSocialMedia(urlObj, options = {}) {
 
 module.exports = {
   IMAGE_FORMATS,
+  ALLOWED_IMAGE_EXTS,
+  ALLOWED_VIDEO_EXTS,
   detectPlatform,
   safeFetch,
   resolveSocialMedia,
   resolveInstagramPhotos,
+  sanitizeMediaExt,
+  strictExtFromContentType,
   extFromContentType,
   extFromUrl,
+  detectMediaExtFromMagicBytes,
 };
