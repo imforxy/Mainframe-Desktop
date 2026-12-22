@@ -5,172 +5,121 @@
 <h1 align="center">Mainframe</h1>
 
 <p align="center">
-  A fast, local Windows desktop media downloader &amp; universal file converter powered by <strong>Electron</strong>, <strong>yt-dlp</strong>, and <strong>FFmpeg</strong>.
+  A fast, private Windows desktop app for downloading media, converting files, compressing assets, trimming audio or video, and editing PDFs.
   <br />
-  No accounts. No tracking. No cloud servers. Built with zero frontend frameworks.
+  100% local on your machine. No accounts, no tracking, and no cloud uploads.
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-2.0.0-2934e4?style=flat-square" alt="Version 2.0.0" />
-  <img src="https://img.shields.io/badge/Platform-Windows%20x64-2934e4?style=flat-square" alt="Windows x64" />
-  <img src="https://img.shields.io/badge/Electron-33-47848f?style=flat-square&logo=electron&logoColor=white" alt="Electron 33" />
-  <img src="https://img.shields.io/badge/Powered%20by-yt--dlp%20%2B%20FFmpeg-181b22?style=flat-square" alt="yt-dlp + FFmpeg" />
-  <img src="https://img.shields.io/badge/UI-Vanilla%20HTML%20%2F%20CSS%20%2F%20JS-4b5cff?style=flat-square" alt="Vanilla HTML CSS JS" />
+  <strong>Official Website &amp; Downloads:</strong>
+  <a href="https://getmainframe.vercel.app/">https://getmainframe.vercel.app/</a>
+</p>
+
+<p align="center">
+  <strong>Version 2.1.0</strong> &middot; Windows x64 &middot; Electron 33 &middot; Pure HTML, CSS &amp; JS
 </p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/preview-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset="docs/preview-light.png" />
-    <img src="docs/preview-dark.png" alt="Mainframe Desktop App Preview" width="920" />
+    <img src="docs/preview-dark.png" alt="Mainframe v2.1 Desktop App Preview" width="920" />
   </picture>
 </p>
 
----
+## What's New in v2.1
 
-## Features
+Mainframe v2.1 expands beyond downloading and converting with a brand new **Other** toolkit tab, instant clipboard file copying, and stronger security.
 
-- **Multi-platform video & picture downloads** — Paste links from **YouTube**, **X (Twitter)**, **Threads**, **Pinterest** (including `pin.it`), **TikTok**, **Instagram**, **Facebook**, direct image URLs, or any HTTP/HTTPS media link supported by `yt-dlp`, with live platform detection as you type.
-- **MP4 video, MP3 audio & original pictures** — Pick video resolution (`4K`, `2K`, `1080p`, `720p`), MP3 audio bitrate (`320`, `192`, `128` kbps), or picture output format (**Original**, **PNG**, **JPG**, **WEBP**) with live dimensions, duration, and estimated file sizes before downloading.
-- **Multi-photo & carousel picker** — Preview multi-image and mixed photo/video posts from **X**, **Threads**, **Pinterest Idea Pins**, and **Instagram** in a selectable thumbnail grid, toggle individual items, and download up to 3 items concurrently.
-- **Universal local converter + batch queue** — Convert **Video & Audio** (`MP4`, `MKV`, `MOV`, `WEBM`, `GIF`, `MP3`, `WAV`, `FLAC`, `M4A`, `OGG`), **Images** (`PNG`, `JPG`, `WEBP`, `AVIF`, `ICO`, `BMP`, `SVG`, `TIFF`, `PDF` with thumbnail previews & `1920px`/`1280px`/`800px` resize presets), **Documents** (`PDF`, `DOCX`, `Markdown`, `HTML`, `TXT`), and **Data & Spreadsheets** (`XLSX`, `CSV`, `JSON`, `YAML`, `XML`, `HTML`, `PDF`) — single-file or multi-file batch queue.
-- **100% local & private** — Runs directly on your machine using bundled `yt-dlp.exe`, `ffmpeg.exe`, and native Electron/Node extractors. No accounts, cookies, analytics, or external backend servers.
-- **Native Windows desktop experience** — Custom download folder picker (defaults to `Downloads`), native Windows taskbar progress bar, one-click **Open file** and **Show in folder** actions, single-instance window focus, and session download history.
-- **Real-time multi-stage progress** — Tracks video download, audio download, picture/gallery download, FFmpeg muxing/MP3 conversion, local image conversion, and file saving with live download speed (`KB/s` / `MB/s`) and instant cancellation.
-- **Light & dark themes** — Follows your Windows color scheme automatically with an instant header toggle saved locally.
-- **Zero-framework custom UI** — Pure HTML, CSS, and JavaScript featuring a subtle ASCII wave background, animated 7-platform `Sources → Mainframe → Your device` SVG pipeline, pixel Clawd mascots, and a WebGL2 liquid-metal `FORXY` footer.
+* **File Compressor:** Shrink videos, images, and audio locally using Light, Balanced, Strong, or exact **Target size (MB)** presets. Includes H.264 or H.265 codec choices, resolution caps (`1080p`, `720p`, `480p`), 30 fps cap, metadata removal, audio removal, batch folder support, and an interactive before and after image comparison slider.
+* **Media Trimmer:** Cut video and audio precisely on a visual waveform timeline with Start/End markers and keyboard shortcuts (`Space`, `I`, `O`, arrow keys). Adjust volume live from a 24 dB cut up to a +18 dB boost with clipping protection, normalize loudness, add fade in/out, mute audio, or export as lossless cut (`MP4`, `MP3`, `WAV`, `M4A`).
+* **PDF Toolkit:** Merge multiple PDFs in custom order, split or extract specific page ranges, rotate or delete individual pages with a visual page grid, and turn images into a PDF (`A4`, `Letter`, or fit to image).
+* **Copy File to Clipboard:** Click **Copy file** (or **Copy all saved** for batches) right after any download, conversion, compression, trim, or PDF task to paste outputs straight into chats, documents, or folders.
+* **UI Polish & Security Hardening:** Unified three tab navigation (`Downloader`, `Converter`, `Other`), live animated flow per tab, strict IPC origin checks, blocked execution of unsafe file types, and isolated sandboxed rendering.
 
-> See [Version2.md](Version2.md) for the full v2.0 changelog.
+<p align="center">
+  <img src="docs/preview-toolkit.png" alt="Mainframe v2.1 Other Toolkit Preview" width="920" />
+</p>
 
----
+## Core Features
 
-## Supported Output Formats
+### Media Downloader
+* **7 Platforms + Direct Links:** Paste links from **YouTube**, **X**, **Threads**, **Pinterest** (`pin.it`), **TikTok**, **Instagram**, **Facebook**, or direct image URLs with live platform detection.
+* **Video, Audio & Pictures:** Save MP4 video (`4K`, `2K`, `1080p`, `720p`), MP3 audio (`320`, `192`, `128` kbps), or full resolution images (**Original**, **PNG**, **JPG**, **WEBP**) with duration, resolution, and size previews before saving.
+* **Carousel & Gallery Picker:** Select individual items from multi photo or mixed photo/video posts and download up to 3 items in parallel.
 
-| Format | Container / Codec | Tiers / Options | Notes |
-| --- | --- | --- | --- |
-| **Video** | `.mp4` (H.264 / AAC direct or merged via FFmpeg) | `4K (2160p)`, `2K (1440p)`, `1080p`, `720p` | Automatically filtered to resolutions available on the source; defaults to `1080p` |
-| **Audio** | `.mp3` (extracted & transcoded via FFmpeg) | `320k`, `192k`, `128k` kbps | Works on both `yt-dlp` and direct X/Threads/Pinterest videos; defaults to `320 kbps` |
-| **Picture / Gallery** | Original (`.jpg`, `.png`, `.webp`, `.gif`) or converted | `Original`, `PNG`, `JPG`, `WEBP` | Full-resolution downloads with optional local format conversion and per-item carousel selection |
+### Universal File Converter
+* **Single File or Batch Folders:** Drag and drop files or entire folders to convert locally with live progress and a clean parallel queue.
+* **Broad Format Coverage:** Supports **Video & Audio** (`MP4`, `MKV`, `MOV`, `WEBM`, `GIF`, `MP3`, `WAV`, `FLAC`, `M4A`, `OGG`), **Images** (`PNG`, `JPG`, `WEBP`, `AVIF`, `ICO`, `BMP`, `SVG`, `TIFF` to `PDF` with `1920px`, `1280px`, and `800px` resize presets), **Documents** (`PDF`, `DOCX`, `Markdown`, `HTML`, `TXT`), and **Data & Sheets** (`XLSX`, `CSV`, `JSON`, `YAML`, `XML`, `HTML`, `PDF`).
 
-Files are saved as `<sanitized-title>_<quality>.<mp4|mp3>`, `<sanitized-title>.<ext>`, or `<sanitized-title>_1.<ext>` (for multi-item posts) with automatic collision deduplication (`(1)`, `(2)`, …).
+<p align="center">
+  <img src="docs/preview-converter.png" alt="Mainframe Universal Converter Preview" width="920" />
+</p>
 
----
+### Native Windows Experience
+* **Custom Save Folder:** Choose any output directory (defaults to `Downloads`) with automatic filename deduplication.
+* **Live Progress & Controls:** Native Windows taskbar progress bar, instant cancellation, session history, and light or dark themes matching your system preference.
 
-## Getting Started (Development)
+## At a Glance
 
-### Prerequisites
+<table>
+  <thead>
+    <tr>
+      <th>Tab</th>
+      <th>Tools</th>
+      <th>Key Formats &amp; Options</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Downloader</strong></td>
+      <td>Video, Audio, Pictures &amp; Carousels</td>
+      <td><code>MP4</code> (4K to 720p), <code>MP3</code> (320/192/128k), <code>Original</code>, <code>PNG</code>, <code>JPG</code>, <code>WEBP</code></td>
+    </tr>
+    <tr>
+      <td><strong>Converter</strong></td>
+      <td>Media, Images, Docs &amp; Data</td>
+      <td><code>MP4</code>, <code>MKV</code>, <code>MOV</code>, <code>WEBM</code>, <code>GIF</code>, <code>MP3</code>, <code>WAV</code>, <code>FLAC</code>, <code>PNG</code>, <code>WEBP</code>, <code>AVIF</code>, <code>ICO</code>, <code>PDF</code>, <code>DOCX</code>, <code>XLSX</code>, <code>CSV</code>, <code>JSON</code>, <code>YAML</code>, <code>XML</code></td>
+    </tr>
+    <tr>
+      <td><strong>Other</strong></td>
+      <td>File Compressor, Media Trimmer &amp; PDF Toolkit</td>
+      <td>Target MB compression, waveform trim + dB gain, PDF merge, split, rotate, remove &amp; images to PDF</td>
+    </tr>
+  </tbody>
+</table>
 
-- **Windows 10 / 11 (x64)**
-- **Node.js 20+** and **npm**
+## Download
 
-### Run Locally
+Grab the ready to use Windows installer (`installer_mainframe.exe`) or standalone portable build (`portable_mainframe.exe`) directly from the website:
+
+**https://getmainframe.vercel.app/**
+
+> On first launch, Windows SmartScreen may show a warning for unsigned local builds. Click **More info** then **Run anyway** to open the app.
+
+## Development & Building
+
+Requires **Windows 10 / 11 (x64)** and **Node.js 20+**.
 
 ```bash
-# 1. Clone the repository
 git clone https://github.com/imforxy/Mainframe-Desktop.git
 cd Mainframe-Desktop
-
-# 2. Install dependencies (automatically stages Electron, yt-dlp.exe & ffmpeg.exe)
 npm install
-
-# 3. Launch the Electron app
 npm start
 ```
 
-> `resources/bin/` is gitignored and populated automatically during `npm install` (and verified before `npm start` / `npm run build`). Run `npm run fetch-binaries` anytime to force-update `yt-dlp.exe` to the latest GitHub release.
-
----
-
-## Building Windows Executables
-
-Package Mainframe into self-contained Windows `.exe` builds (with Electron, `yt-dlp.exe`, `ffmpeg.exe`, and all converter modules bundled inside — no runtime setup required on target machines):
+To package both Windows `.exe` builds into `dist/`:
 
 ```bash
-# Build installer_mainframe.exe and portable_mainframe.exe into dist/
 npm run build
 ```
 
-Other build commands:
-- `npm run dist:exe` — Builds both `.exe` artifacts (automatically fetches `yt-dlp.exe` / `ffmpeg.exe` only if missing).
-- `npm run dist` — Force-fetches the latest `yt-dlp.exe` release first, then builds both `.exe` artifacts.
+All required local binaries and runtime dependencies are staged automatically during install and build.
 
-Outputs are generated in `dist/`:
-- **`portable_mainframe.exe`** — Single self-contained executable; double-click and run with no installation.
-- **`installer_mainframe.exe`** — Standard Windows NSIS setup wizard with custom install directory, Desktop & Start Menu shortcuts, and uninstaller.
+## Privacy & Architecture
 
-> **Note on Windows SmartScreen:** Unsigned local builds may trigger a *"Windows protected your PC"* prompt on first launch on another machine. Select **More info → Run anyway** to start the app.
-
----
-
-## Architecture & Security
-
-```text
-[Renderer: index.html + styles.css + app.js]
-        │  window.mainframe.*
-        ▼
-[Preload: preload.js (contextBridge)]
-        │  ipcRenderer.invoke / ipcRenderer.on
-        ▼
-[Main: main.js]
-   ├── url.js            (URL validation + DNS/IP SSRF guard)
-   ├── social.js         (Fast native extractors for X, Threads, Pinterest, IG photos & direct images)
-   ├── social-browser.js (Isolated offscreen Chromium fallback for JS-hydrated posts)
-   ├── ytdlp.js          (CLI args, metadata summarizer, progress parser, filename sanitizer)
-   ├── Direct streaming  (Pictures, carousels, direct MP4s + FFmpeg MP3 / local image conversion)
-   └── spawn(yt-dlp.exe, [... --ffmpeg-location ffmpeg.exe])
-         ├── Resolve  → --dump-single-json metadata & size estimates
-         └── Download → temp job folder → move to save directory → cleanup
-```
-
-### Project Layout
-
-```text
-Mainframe-Desktop/
-├── build/
-│   ├── icon.svg             # Master vector app icon
-│   └── icon.ico             # Multi-size Windows app & installer icon (16–256 px)
-├── src/
-│   ├── main.js              # Electron main process, IPC handlers, job & window lifecycle
-│   ├── preload.js           # Safe contextBridge API (window.mainframe)
-│   ├── url.js               # Strict HTTP/HTTPS validator + private/local IP SSRF guard
-│   ├── social.js            # Native extractors for X, Threads, Pinterest, IG photos & direct images
-│   ├── social-browser.js    # Sandboxed offscreen Electron fallback for JS-hydrated pages
-│   ├── ytdlp.js             # yt-dlp argument builders, size estimator, progress & error parsers
-│   ├── converter.js         # Unified converter registry, FFmpeg args & progress tracker
-│   ├── converters/          # Sandboxed image, document, spreadsheet/data & PDF helpers
-│   └── renderer/
-│       ├── index.html       # Single-page UI markup + strict CSP
-│       ├── styles.css       # Light/dark theme tokens, layout, controls, animations
-│       ├── theme-init.js    # Synchronous pre-paint theme initializer
-│       ├── app.js           # UI state machine, gallery picker, batch queue, canvas & WebGL2 effects
-│       ├── assets/          # App PNG icon and animated Clawd SVG mascots
-│       └── fonts/           # Bundled local Rubik display font
-├── scripts/
-│   ├── before-pack.cjs      # Ensures yt-dlp.exe & ffmpeg.exe exist before packaging
-│   ├── after-pack.cjs       # Verifies bundled binaries & embeds Windows icon/PE metadata
-│   └── fetch-binaries.mjs   # Self-healing Electron, yt-dlp.exe & ffmpeg.exe installer
-├── docs/                    # README icon and preview screenshots
-├── Version2.md              # v2.0 release notes and changelog
-└── package.json             # Scripts and electron-builder Windows config
-```
-
-### Built-in Safety Guards
-
-- **Isolated renderer & offscreen browser** — `contextIsolation: true`, `nodeIntegration: false`, DevTools disabled in packaged builds, strict Content Security Policy, and an isolated offscreen extraction session that blocks `file://`, `localhost`, private IPs, and popup windows.
-- **URL, redirect & SSRF protection** — Allows only `http:` / `https:` on default ports (`80` / `443`), rejects embedded credentials, validates every HTTP redirect hop via DNS/IP checks to block loopback, private RFC1918, CGNAT, link-local, and multicast IPv4/IPv6 targets, and caches resolved CDN URLs server-side.
-- **Resource & process limits** — Maximum 3 concurrent downloads, 2 GB max file size (enforced on both `yt-dlp` and direct streams), 60 s metadata timeout, 15-minute job timeout, and full Windows process-tree termination (`taskkill /T /F`) plus temp-folder cleanup on cancel or app quit.
-
----
-
-## Tech Stack
-
-- **[Electron](https://www.electronjs.org/)** — Cross-platform desktop shell & IPC
-- **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** — Media metadata extraction and stream downloading
-- **[FFmpeg](https://ffmpeg.org/)** (`ffmpeg-static`) — MP4 stream merging and MP3 transcoding
-- **[electron-builder](https://www.electron.build/)** — Portable and NSIS Windows packaging
-
----
+Mainframe runs entirely on your device using **Electron**, pure **HTML / CSS / JavaScript**, and bundled local media and document engines. URL validation blocks private network targets (SSRF protection), the renderer stays isolated with strict Content Security Policy rules, and temporary job files are cleaned up automatically on completion, cancellation, or exit.
 
 <p align="center">
-  Made with love by <a href="https://github.com/imforxy"><strong>@imforxy</strong></a>.
+  Made with love by <a href="https://github.com/imforxy"><strong>@imforxy</strong></a> &middot; <a href="https://getmainframe.vercel.app/">getmainframe.vercel.app</a>
 </p>
